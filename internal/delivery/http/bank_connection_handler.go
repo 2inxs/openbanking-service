@@ -70,12 +70,35 @@ func (h *BankConnectionHandler) Connect(w http.ResponseWriter, r *http.Request) 
 
 func (h *BankConnectionHandler) GetConnection(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("connectionId")
+	if !isUUID(id) {
+		writeUsecaseError(w, r, banksync.ErrConnectionNotFound)
+		return
+	}
 	conn, err := h.uc.GetUserConnection(r.Context(), h.currentUser(r), domain.BankConnectionID(id))
 	if err != nil {
 		writeUsecaseError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, toResponse(conn))
+}
+
+func isUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i, r := range s {
+		switch i {
+		case 8, 13, 18, 23:
+			if r != '-' {
+				return false
+			}
+		default:
+			if !strings.ContainsRune("0123456789abcdefABCDEF", r) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func toResponse(c domain.BankConnection) BankConnectionResponse {

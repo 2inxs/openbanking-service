@@ -87,7 +87,7 @@ func (c *Client) get(ctx context.Context, path string, query url.Values) ([]byte
 	if resp.StatusCode == http.StatusUnauthorized {
 		return nil, fmt.Errorf("%w: GET %s", ErrUnauthorized, path)
 	}
-	if resp.StatusCode != http.StatusOK { // ← вот этот блок
+	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%w: %d on GET %s", ErrUnexpectedStatus, resp.StatusCode, path)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))

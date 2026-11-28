@@ -31,7 +31,7 @@ func (s *Service) ConnectBank(ctx context.Context, user domain.UserID, code doma
 	}
 	existing, err := s.connections.GetByBank(ctx, user, bankID)
 	if err == nil {
-		return existing, false, nil
+		return s.reconnect(ctx, user, existing, client)
 	}
 	if !errors.Is(err, ErrConnectionNotFound) {
 		return domain.BankConnection{}, false, err
@@ -47,7 +47,6 @@ func (s *Service) ConnectBank(ctx context.Context, user domain.UserID, code doma
 		ID: domain.BankConnectionID(id), UserID: user, BankID: bankID, Status: domain.ConnectionActive,
 	})
 	if errors.Is(err, ErrConnectionConflict) {
-		// Параллельный запрос успел создать подключение раньше — возвращаем его.
 		winner, err := s.connections.GetByBank(ctx, user, bankID)
 		return winner, false, err
 	}
@@ -59,9 +58,26 @@ func (s *Service) ConnectBank(ctx context.Context, user domain.UserID, code doma
 
 // GetUserConnection возвращает подключение пользователя из БД
 func (s *Service) GetUserConnection(ctx context.Context, user domain.UserID, id domain.BankConnectionID) (domain.BankConnection, error) {
-	conn, err := s.connections.Get(ctx, user, id)
-	if errors.Is(err, domain.ErrInvalidModel) {
-		return domain.BankConnection{}, ErrConnectionNotFound
+	return s.connections.Get(ctx, user, id)
+}
+
+// reconnect возвращает существующее подключение.
+// Если оно в статусе error или disconnected сначала заново проверяет доступ к банку и переводит подключение в active.
+func (s *Service) reconnect(ctx context.Context, user domain.UserID, existing domain.BankConnection, client BankClient) (domain.BankConnection, bool, error) {
+	if existing.Status == domain.ConnectionActive || !CanTransition(existing.Status, domain.ConnectionActive) {
+		return existing, false, nil
 	}
-	return conn, err
+	if _, err := client.Accounts(ctx); err != nil {
+		return domain.BankConnection{}, false, err
+	}
+	updated, err := s.connections.UpdateSyncState(ctx, user, existing.ID, existing.Version,
+		ConnectionSyncState{Status: domain.ConnectionActive})
+	if errors.Is(err, ErrConnectionConflict) {
+		current, err := s.connections.Get(ctx, user, existing.ID)
+		return current, false, err
+	}
+	if err != nil {
+		return domain.BankConnection{}, false, err
+	}
+	return updated, false, nil
 }
