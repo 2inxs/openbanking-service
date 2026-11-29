@@ -287,3 +287,85 @@ func TestAnalyticsSummary_MultiCurrencyHistoricalRatesAndIsolation(t *testing.T)
 		t.Errorf("expected ErrRateNotFound when historical rate missing, got %v", err)
 	}
 }
+
+func TestAnalyticsSummary_MoscowMidnightCacheBoundary(t *testing.T) {
+	ctx := context.Background()
+	u := domain.UserID("user-msk")
+	accID := domain.AccountID("acc-usd")
+
+	nov10 := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
+	nov11 := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
+
+	rateRepo := &stubRateRepo{
+		latest: map[money.Currency]domain.ExchangeRate{
+			"USD": {Currency: "USD", RateDate: nov11, RUBPerUnit: big.NewRat(100, 1)},
+		},
+		historical: map[string]domain.ExchangeRate{
+			"USD|2026-11-10": {Currency: "USD", RateDate: nov10, RUBPerUnit: big.NewRat(90, 1)},
+			"USD|2026-11-11": {Currency: "USD", RateDate: nov11, RUBPerUnit: big.NewRat(100, 1)},
+		},
+	}
+
+	accReader := &stubAccounts{
+		items: []domain.Account{
+			{
+				ID:       accID,
+				UserID:   u,
+				BankID:   "bank-1",
+				Number:   "40817840000000000001",
+				Name:     "USD",
+				Type:     domain.AccountCurrent,
+				Status:   domain.AccountActive,
+				Currency: "USD",
+			},
+		},
+	}
+
+	// Оба времени — один и тот же день UTC (2026-11-10), но разные дни в Europe/Moscow:
+	// 12:00Z = 15:00 MSK (10 ноября, курс 90)
+	// 22:00Z = 01:00 MSK (11 ноября, курс 100)
+	txBeforeMidnight := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+	txAfterMidnight := time.Date(2026, 11, 10, 22, 0, 0, 0, time.UTC)
+
+	// Передаём операции от новых к старым (как возвращает репозиторий), чтобы воспроизвести баг с перезаписью кеша.
+	txReader := &stubTxReader{
+		records: []transaction.Record{
+			{
+				OccurredAt: txAfterMidnight,
+				Transaction: domain.Transaction{
+					ID:        "tx-after-msk",
+					AccountID: accID,
+					Source:    domain.SourceOpenBanking,
+					Status:    domain.TransactionBooked,
+					Value:     money.Money{Amount: mustAmt(t, "100.00"), Currency: "USD"},
+					BookedAt:  &txAfterMidnight,
+				},
+			},
+			{
+				OccurredAt: txBeforeMidnight,
+				Transaction: domain.Transaction{
+					ID:        "tx-before-msk",
+					AccountID: accID,
+					Source:    domain.SourceOpenBanking,
+					Status:    domain.TransactionBooked,
+					Value:     money.Money{Amount: mustAmt(t, "100.00"), Currency: "USD"},
+					BookedAt:  &txBeforeMidnight,
+				},
+			},
+		},
+	}
+
+	svc := analytics.NewService(accReader, txReader, currency.NewService(nil, rateRepo))
+	res, err := svc.Summary(ctx, analytics.SummaryQuery{
+		UserID:   u,
+		Currency: money.RUB,
+		From:     time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC),
+		To:       time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("Summary failed: %v", err)
+	}
+	if res.TotalIncome.String() != "19000.0000" {
+		t.Fatalf("TotalIncome: got %s, want 19000.0000 (9000 + 10000)", res.TotalIncome.String())
+	}
+}

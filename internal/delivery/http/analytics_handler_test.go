@@ -113,3 +113,87 @@ func TestAnalyticsSummaryHTTP(t *testing.T) {
 		t.Fatalf("got %d, want 400", rec400.Code)
 	}
 }
+
+func TestAnalyticsSummaryHTTP_IncludesAccountBalanceAndRateDates(t *testing.T) {
+	userID := domain.UserID("00000000-0000-4000-8000-000000000100")
+	acc1ID := domain.AccountID("11111111-1111-4111-8111-111111111111")
+	acc2ID := domain.AccountID("22222222-2222-4222-8222-222222222222")
+
+	asOf1 := time.Date(2026, 11, 20, 10, 30, 0, 0, time.UTC)
+	asOf2 := time.Date(2026, 11, 25, 14, 15, 0, 0, time.UTC)
+	rateDateUSD := time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC)
+	rateDateEUR := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
+
+	amt100, _ := money.Parse("100.00")
+	amt50, _ := money.Parse("50.00")
+
+	accRepo := &analyticsAccStub{
+		items: []domain.Account{
+			{
+				ID:       acc1ID,
+				UserID:   userID,
+				BankID:   "bank-1",
+				BankCode: "mockbank",
+				Number:   "40817840000000000001",
+				Name:     "USD",
+				Type:     domain.AccountCurrent,
+				Status:   domain.AccountActive,
+				Currency: "USD",
+				Balance: &domain.BalanceSnapshot{
+					Value: money.Money{Amount: amt100, Currency: "USD"},
+					AsOf:  asOf1,
+				},
+			},
+			{
+				ID:       acc2ID,
+				UserID:   userID,
+				BankID:   "bank-1",
+				BankCode: "mockbank",
+				Number:   "40817978000000000002",
+				Name:     "EUR",
+				Type:     domain.AccountSavings,
+				Status:   domain.AccountActive,
+				Currency: "EUR",
+				Balance: &domain.BalanceSnapshot{
+					Value: money.Money{Amount: amt50, Currency: "EUR"},
+					AsOf:  asOf2,
+				},
+			},
+		},
+	}
+
+	rateRepo := &analyticsRateStub{
+		rates: map[money.Currency]domain.ExchangeRate{
+			"USD": {Currency: "USD", RateDate: rateDateUSD, RUBPerUnit: big.NewRat(90, 1)},
+			"EUR": {Currency: "EUR", RateDate: rateDateEUR, RUBPerUnit: big.NewRat(100, 1)},
+		},
+	}
+
+	svc := analytics.NewService(accRepo, &analyticsTxStub{}, currency.NewService(nil, rateRepo))
+	mux := http.NewServeMux()
+	httpdelivery.NewAnalyticsHandler(svc, func(*http.Request) domain.UserID { return userID }).RegisterRoutes(mux)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/analytics/summary?currency=RUB&from=2026-11-01T00:00:00Z&to=2026-11-30T00:00:00Z", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d, want 200, body=%s", rec.Code, rec.Body.String())
+	}
+
+	var resp httpdelivery.AnalyticsSummaryResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.AccountBalances) != 2 {
+		t.Fatalf("expected 2 account_balances, got %d", len(resp.AccountBalances))
+	}
+	if !resp.AccountBalances[0].BalanceAsOf.Equal(asOf1) || resp.AccountBalances[0].RateDate != "2026-11-24" {
+		t.Errorf("unexpected first account balance metadata: %+v", resp.AccountBalances[0])
+	}
+	if !resp.AccountBalances[1].BalanceAsOf.Equal(asOf2) || resp.AccountBalances[1].RateDate != "2026-11-25" {
+		t.Errorf("unexpected second account balance metadata: %+v", resp.AccountBalances[1])
+	}
+	if len(resp.RateDates) != 2 {
+		t.Errorf("expected 2 rate_dates in response, got %v", resp.RateDates)
+	}
+}

@@ -10,6 +10,12 @@ import (
 	"github.com/2inxs/openbanking-service/internal/domain/money"
 )
 
+// RateCalendarDate нормализует момент времени в календарную дату ЦБ РФ (Europe/Moscow, полночь UTC).
+func RateCalendarDate(t time.Time) time.Time {
+	inMSK := t.In(moscowLoc)
+	return time.Date(inMSK.Year(), inMSK.Month(), inMSK.Day(), 0, 0, 0, 0, time.UTC)
+}
+
 type ConvertRequest struct {
 	Amount money.Money
 	To     money.Currency

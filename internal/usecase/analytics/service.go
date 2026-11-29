@@ -190,7 +190,7 @@ func (s *Service) Summary(ctx context.Context, q SummaryQuery) (SummaryResult, e
 	convertExact := func(val money.Money, date *time.Time) (money.Money, time.Time, error) {
 		dateKey := "latest"
 		if date != nil {
-			dateKey = date.UTC().Format("2006-01-02")
+			dateKey = currency.RateCalendarDate(*date).Format("2006-01-02")
 		}
 		key := string(val.Currency) + "|" + string(q.Currency) + "|" + dateKey
 		if cached, ok := pairCache[key]; ok && cached.exactRate != nil {
