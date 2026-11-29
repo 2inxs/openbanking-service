@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -96,7 +97,11 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 
 	healthHandler := httpdelivery.NewHealthHandler(pool)
 	accountHandler := httpdelivery.NewAccountHandler(accountSvc, currentUser)
-	transactionHandler := httpdelivery.NewTransactionHandler(transactionSvc, currentUser)
+	var cursorSecret []byte
+	if rawSecret := strings.TrimSpace(os.Getenv("CURSOR_SIGNING_SECRET")); rawSecret != "" {
+		cursorSecret = []byte(rawSecret)
+	}
+	transactionHandler := httpdelivery.NewTransactionHandler(transactionSvc, currentUser, cursorSecret)
 	connectionHandler := httpdelivery.NewBankConnectionHandler(bankSvc, currentUser)
 	rateHandler := httpdelivery.NewRateHandler(currencySvc)
 

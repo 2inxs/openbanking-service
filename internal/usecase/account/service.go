@@ -38,6 +38,7 @@ type AccountSummary struct {
 	Name              string
 	Type              domain.AccountTypeID
 	Status            domain.AccountStatusID
+	IsArchived        bool
 	Currency          money.Currency
 	Balance           *AccountBalance // nil — остаток неизвестен
 }
@@ -77,6 +78,7 @@ func validateAndMapAccount(a domain.Account) (AccountSummary, error) {
 		Name:              a.Name,
 		Type:              a.Type,
 		Status:            a.Status,
+		IsArchived:        a.IsArchived,
 		Currency:          a.Currency,
 	}
 	if a.Balance != nil {

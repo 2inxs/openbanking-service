@@ -74,6 +74,9 @@ func (r *stubTxRepo) List(_ context.Context, _ domain.UserID, f transaction.Filt
 		if rec.Transaction.AccountID != f.AccountID {
 			continue
 		}
+		if f.Status != nil && rec.Transaction.Status != *f.Status {
+			continue
+		}
 		if f.From != nil && rec.OccurredAt.Before(*f.From) {
 			continue
 		}
@@ -144,11 +147,12 @@ func TestHealthAccountsAndTransactionsHTTP(t *testing.T) {
 				ID:     closedAccID,
 				UserID: testUserID,
 				BankID: "bank-1", BankCode: "mockbank",
-				Number:   "40817810000000000002",
-				Name:     "Закрытый",
-				Type:     domain.AccountSavings,
-				Status:   domain.AccountClosed,
-				Currency: money.RUB,
+				Number:     "40817810000000000002",
+				Name:       "Закрытый",
+				IsArchived: true,
+				Type:       domain.AccountSavings,
+				Status:     domain.AccountClosed,
+				Currency:   money.RUB,
 			},
 			foreignAccID: {
 				ID:     foreignAccID,
@@ -299,4 +303,184 @@ func TestHealthAccountsAndTransactionsHTTP(t *testing.T) {
 			t.Fatalf("missing account_id: got %d, want 400", recBad.Code)
 		}
 	})
+}
+
+func TestAccountsArchiveFlagBehavior(t *testing.T) {
+	activeArchivedID := domain.AccountID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1")
+	closedUnarchivedID := domain.AccountID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2")
+
+	repo := &stubAccRepo{
+		items: map[domain.AccountID]domain.Account{
+			activeArchivedID: {
+				ID:         activeArchivedID,
+				UserID:     testUserID,
+				BankID:     "bank-1",
+				BankCode:   "mockbank",
+				Number:     "40817810000000000011",
+				Name:       "Активный архивный",
+				Type:       domain.AccountCurrent,
+				Status:     domain.AccountActive,
+				IsArchived: true,
+				Currency:   money.RUB,
+			},
+			closedUnarchivedID: {
+				ID:         closedUnarchivedID,
+				UserID:     testUserID,
+				BankID:     "bank-1",
+				BankCode:   "mockbank",
+				Number:     "40817810000000000012",
+				Name:       "Закрытый неархивный",
+				Type:       domain.AccountCurrent,
+				Status:     domain.AccountClosed,
+				IsArchived: false,
+				Currency:   money.RUB,
+			},
+		},
+	}
+
+	mux := http.NewServeMux()
+	httpdelivery.NewAccountHandler(account.NewService(repo), func(*http.Request) domain.UserID { return testUserID }).RegisterRoutes(mux)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/accounts", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d, want 200", rec.Code)
+	}
+	var list1 httpdelivery.AccountsListResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &list1); err != nil {
+		t.Fatal(err)
+	}
+	if len(list1.Items) != 1 || list1.Items[0].ID != string(closedUnarchivedID) {
+		t.Fatalf("expected only closed unarchived account, got %+v", list1.Items)
+	}
+
+	recAll := httptest.NewRecorder()
+	mux.ServeHTTP(recAll, httptest.NewRequest(http.MethodGet, "/api/v1/accounts?include_archived=true", nil))
+	var list2 httpdelivery.AccountsListResponse
+	if err := json.Unmarshal(recAll.Body.Bytes(), &list2); err != nil {
+		t.Fatal(err)
+	}
+	if len(list2.Items) != 2 {
+		t.Fatalf("expected 2 accounts with include_archived=true, got %d", len(list2.Items))
+	}
+}
+
+func TestTransactionsStatusBeforeLimitAndSignedCursor(t *testing.T) {
+	t1 := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	t2 := time.Date(2026, 11, 20, 11, 0, 0, 0, time.UTC)
+	t3 := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+
+	accRepo := &stubAccRepo{
+		items: map[domain.AccountID]domain.Account{
+			activeAccID: {
+				ID:       activeAccID,
+				UserID:   testUserID,
+				BankID:   "bank-1",
+				BankCode: "mockbank",
+				Number:   "40817810000000000001",
+				Name:     "Основной",
+				Type:     domain.AccountCurrent,
+				Status:   domain.AccountActive,
+				Currency: money.RUB,
+			},
+		},
+	}
+
+	txRepo := &stubTxRepo{
+		records: []transaction.Record{
+			{
+				OccurredAt: t1,
+				Transaction: domain.Transaction{
+					ID:        "11111111-1111-4111-8111-111111111101",
+					AccountID: activeAccID,
+					Source:    domain.SourceOpenBanking,
+					Status:    domain.TransactionPending,
+					Value:     money.Money{Amount: mustParseAmt(t, "-100.00"), Currency: money.RUB},
+				},
+			},
+			{
+				OccurredAt: t2,
+				Transaction: domain.Transaction{
+					ID:        "11111111-1111-4111-8111-111111111102",
+					AccountID: activeAccID,
+					Source:    domain.SourceOpenBanking,
+					Status:    domain.TransactionPending,
+					Value:     money.Money{Amount: mustParseAmt(t, "-200.00"), Currency: money.RUB},
+				},
+			},
+			{
+				OccurredAt: t3,
+				Transaction: domain.Transaction{
+					ID:        "11111111-1111-4111-8111-111111111103",
+					AccountID: activeAccID,
+					Source:    domain.SourceOpenBanking,
+					Status:    domain.TransactionBooked,
+					BookedAt:  &t3,
+					Value:     money.Money{Amount: mustParseAmt(t, "-300.00"), Currency: money.RUB},
+				},
+			},
+		},
+	}
+
+	svc := transaction.NewService(accRepo, txRepo)
+	mux := http.NewServeMux()
+	httpdelivery.NewTransactionHandler(svc, func(*http.Request) domain.UserID { return testUserID }, []byte("test-cursor-secret-32-bytes-long!")).RegisterRoutes(mux)
+
+	recBooked := httptest.NewRecorder()
+	mux.ServeHTTP(recBooked, httptest.NewRequest(http.MethodGet, "/api/v1/transactions?account_id="+string(activeAccID)+"&status=booked&limit=2", nil))
+	if recBooked.Code != http.StatusOK {
+		t.Fatalf("got %d, want 200", recBooked.Code)
+	}
+	var respBooked httpdelivery.TransactionsListResponse
+	if err := json.Unmarshal(recBooked.Body.Bytes(), &respBooked); err != nil {
+		t.Fatal(err)
+	}
+	if len(respBooked.Items) != 1 || respBooked.Items[0].ID != "11111111-1111-4111-8111-111111111103" || respBooked.HasMore || respBooked.NextCursor != nil {
+		t.Fatalf("unexpected booked page: %+v", respBooked)
+	}
+
+	recEmpty := httptest.NewRecorder()
+	mux.ServeHTTP(recEmpty, httptest.NewRequest(http.MethodGet, "/api/v1/transactions?account_id="+string(activeAccID)+"&status=rejected&limit=2", nil))
+	var respEmpty httpdelivery.TransactionsListResponse
+	if err := json.Unmarshal(recEmpty.Body.Bytes(), &respEmpty); err != nil {
+		t.Fatal(err)
+	}
+	if len(respEmpty.Items) != 0 || respEmpty.HasMore || respEmpty.NextCursor != nil {
+		t.Fatalf("expected empty page with has_more=false, got %+v", respEmpty)
+	}
+
+	recP1 := httptest.NewRecorder()
+	mux.ServeHTTP(recP1, httptest.NewRequest(http.MethodGet, "/api/v1/transactions?account_id="+string(activeAccID)+"&status=pending&limit=1", nil))
+	var respP1 httpdelivery.TransactionsListResponse
+	if err := json.Unmarshal(recP1.Body.Bytes(), &respP1); err != nil {
+		t.Fatal(err)
+	}
+	if len(respP1.Items) != 1 || !respP1.HasMore || respP1.NextCursor == nil {
+		t.Fatalf("expected page 1 with signed cursor, got %+v", respP1)
+	}
+
+	recReplay := httptest.NewRecorder()
+	mux.ServeHTTP(recReplay, httptest.NewRequest(http.MethodGet, "/api/v1/transactions?account_id="+string(activeAccID)+"&status=booked&cursor="+*respP1.NextCursor, nil))
+	if recReplay.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for cross-filter cursor replay, got %d", recReplay.Code)
+	}
+
+	recTampered := httptest.NewRecorder()
+	mux.ServeHTTP(recTampered, httptest.NewRequest(http.MethodGet, "/api/v1/transactions?account_id="+string(activeAccID)+"&status=pending&cursor="+*respP1.NextCursor+"x", nil))
+	if recTampered.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for tampered cursor signature, got %d", recTampered.Code)
+	}
+
+	recP2 := httptest.NewRecorder()
+	mux.ServeHTTP(recP2, httptest.NewRequest(http.MethodGet, "/api/v1/transactions?account_id="+string(activeAccID)+"&status=pending&limit=1&cursor="+*respP1.NextCursor, nil))
+	if recP2.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid signed cursor, got %d, body=%s", recP2.Code, recP2.Body.String())
+	}
+	var respP2 httpdelivery.TransactionsListResponse
+	if err := json.Unmarshal(recP2.Body.Bytes(), &respP2); err != nil {
+		t.Fatal(err)
+	}
+	if len(respP2.Items) != 1 || respP2.Items[0].ID != "11111111-1111-4111-8111-111111111102" || respP2.HasMore {
+		t.Fatalf("unexpected page 2: %+v", respP2)
+	}
 }

@@ -1,6 +1,9 @@
 package httpdelivery
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"net/http"
 	"strconv"
@@ -47,13 +50,33 @@ type TransactionsListResponse struct {
 	HasMore    bool                  `json:"has_more"`
 }
 
-type TransactionHandler struct {
-	uc          *transaction.Service
-	currentUser func(*http.Request) domain.UserID
+type cursorBinding struct {
+	userID    string
+	accountID string
+	status    string
+	from      string
+	to        string
 }
 
-func NewTransactionHandler(uc *transaction.Service, currentUser func(*http.Request) domain.UserID) *TransactionHandler {
-	return &TransactionHandler{uc: uc, currentUser: currentUser}
+type TransactionHandler struct {
+	uc           *transaction.Service
+	currentUser  func(*http.Request) domain.UserID
+	cursorSecret []byte
+}
+
+func NewTransactionHandler(uc *transaction.Service, currentUser func(*http.Request) domain.UserID, signingSecret ...[]byte) *TransactionHandler {
+	var secret []byte
+	if len(signingSecret) > 0 && len(signingSecret[0]) > 0 {
+		secret = append([]byte(nil), signingSecret[0]...)
+	} else {
+		secret = make([]byte, 32)
+		_, _ = rand.Read(secret)
+	}
+	return &TransactionHandler{
+		uc:           uc,
+		currentUser:  currentUser,
+		cursorSecret: secret,
+	}
 }
 
 func (h *TransactionHandler) RegisterRoutes(mux *http.ServeMux) {
@@ -74,13 +97,16 @@ func (h *TransactionHandler) ListTransactions(w http.ResponseWriter, r *http.Req
 	}
 
 	var fromPtr, toPtr *time.Time
+	var normFrom, normTo string
 	if rawFrom := strings.TrimSpace(q.Get("from")); rawFrom != "" {
 		parsed, err := time.Parse(time.RFC3339, rawFrom)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "validation.invalid_from", "Некорректный формат from, ожидается RFC3339")
 			return
 		}
-		fromPtr = &parsed
+		u := parsed.UTC()
+		fromPtr = &u
+		normFrom = u.Format(time.RFC3339Nano)
 	}
 	if rawTo := strings.TrimSpace(q.Get("to")); rawTo != "" {
 		parsed, err := time.Parse(time.RFC3339, rawTo)
@@ -88,25 +114,44 @@ func (h *TransactionHandler) ListTransactions(w http.ResponseWriter, r *http.Req
 			writeError(w, http.StatusBadRequest, "validation.invalid_to", "Некорректный формат to, ожидается RFC3339")
 			return
 		}
-		toPtr = &parsed
+		u := parsed.UTC()
+		toPtr = &u
+		normTo = u.Format(time.RFC3339Nano)
 	}
 
-	var statusFilter string
+	var statusPtr *domain.TransactionStatusID
+	var normStatus string
 	if rawStatus := strings.TrimSpace(q.Get("status")); rawStatus != "" {
+		var st domain.TransactionStatusID
 		switch rawStatus {
-		case "pending", "booked", "rejected":
-			statusFilter = rawStatus
+		case "pending":
+			st = domain.TransactionPending
+		case "booked":
+			st = domain.TransactionBooked
+		case "rejected":
+			st = domain.TransactionRejected
 		default:
 			writeError(w, http.StatusBadRequest, "validation.invalid_status", "Некорректный статус операции")
 			return
 		}
+		statusPtr = &st
+		normStatus = rawStatus
+	}
+
+	uid := h.currentUser(r)
+	bind := cursorBinding{
+		userID:    string(uid),
+		accountID: accountID,
+		status:    normStatus,
+		from:      normFrom,
+		to:        normTo,
 	}
 
 	var afterCursor *transaction.Cursor
 	if rawCursor := strings.TrimSpace(q.Get("cursor")); rawCursor != "" {
-		c, ok := decodeCursor(rawCursor)
+		c, ok := h.decodeSignedCursor(rawCursor, bind)
 		if !ok {
-			writeError(w, http.StatusBadRequest, "validation.invalid_cursor", "Некорректный курсор пагинации")
+			writeError(w, http.StatusBadRequest, "validation.invalid_cursor", "Некорректный или неподписанный курсор пагинации")
 			return
 		}
 		afterCursor = &c
@@ -123,10 +168,11 @@ func (h *TransactionHandler) ListTransactions(w http.ResponseWriter, r *http.Req
 	}
 
 	res, err := h.uc.ListAccountTransactions(r.Context(), transaction.ListQuery{
-		UserID:    h.currentUser(r),
+		UserID:    uid,
 		AccountID: domain.AccountID(accountID),
 		From:      fromPtr,
 		To:        toPtr,
+		Status:    statusPtr,
 		After:     afterCursor,
 		Limit:     limit,
 	})
@@ -137,15 +183,12 @@ func (h *TransactionHandler) ListTransactions(w http.ResponseWriter, r *http.Req
 
 	items := make([]TransactionResponse, 0, len(res.Items))
 	for _, it := range res.Items {
-		if statusFilter != "" && txStatusNames[it.Status] != statusFilter {
-			continue
-		}
 		items = append(items, toTransactionResponse(it))
 	}
 
 	var nextCursor *string
 	if res.Next != nil {
-		encoded := encodeCursor(*res.Next)
+		encoded := h.encodeSignedCursor(*res.Next, bind)
 		nextCursor = &encoded
 	}
 
@@ -156,13 +199,44 @@ func (h *TransactionHandler) ListTransactions(w http.ResponseWriter, r *http.Req
 	})
 }
 
-func encodeCursor(c transaction.Cursor) string {
-	raw := c.OccurredAt.UTC().Format(time.RFC3339Nano) + "|" + string(c.ID)
-	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+func (h *TransactionHandler) computeCursorMAC(payload string, bind cursorBinding) []byte {
+	mac := hmac.New(sha256.New, h.cursorSecret)
+	mac.Write([]byte("cursor:v1|"))
+	mac.Write([]byte(bind.userID))
+	mac.Write([]byte("|"))
+	mac.Write([]byte(bind.accountID))
+	mac.Write([]byte("|"))
+	mac.Write([]byte(bind.status))
+	mac.Write([]byte("|"))
+	mac.Write([]byte(bind.from))
+	mac.Write([]byte("|"))
+	mac.Write([]byte(bind.to))
+	mac.Write([]byte("|"))
+	mac.Write([]byte(payload))
+	return mac.Sum(nil)
 }
 
-func decodeCursor(token string) (transaction.Cursor, bool) {
-	decoded, err := base64.RawURLEncoding.DecodeString(token)
+func (h *TransactionHandler) encodeSignedCursor(c transaction.Cursor, bind cursorBinding) string {
+	raw := c.OccurredAt.UTC().Format(time.RFC3339Nano) + "|" + string(c.ID)
+	payload := base64.RawURLEncoding.EncodeToString([]byte(raw))
+	sig := base64.RawURLEncoding.EncodeToString(h.computeCursorMAC(payload, bind))
+	return payload + "." + sig
+}
+
+func (h *TransactionHandler) decodeSignedCursor(token string, bind cursorBinding) (transaction.Cursor, bool) {
+	payload, sigB64, ok := strings.Cut(token, ".")
+	if !ok || payload == "" || sigB64 == "" {
+		return transaction.Cursor{}, false
+	}
+	gotSig, err := base64.RawURLEncoding.DecodeString(sigB64)
+	if err != nil {
+		return transaction.Cursor{}, false
+	}
+	wantSig := h.computeCursorMAC(payload, bind)
+	if !hmac.Equal(gotSig, wantSig) {
+		return transaction.Cursor{}, false
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(payload)
 	if err != nil {
 		return transaction.Cursor{}, false
 	}

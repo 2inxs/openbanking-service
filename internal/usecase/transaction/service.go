@@ -32,8 +32,9 @@ type AccountReader interface {
 type ListQuery struct {
 	UserID    domain.UserID
 	AccountID domain.AccountID
-	From      *time.Time // Включительно (>= From)
-	To        *time.Time // Исключительно (< To)
+	From      *time.Time
+	Status    *domain.TransactionStatusID // Включительно (>= From)
+	To        *time.Time                  // Исключительно (< To)
 	After     *Cursor
 	Limit     int
 }
@@ -205,6 +206,14 @@ func (s *Service) ListAccountTransactions(ctx context.Context, q ListQuery) (Lis
 	if err != nil {
 		return ListResult{}, err
 	}
+	var statusFilter *domain.TransactionStatusID
+	if q.Status != nil {
+		if *q.Status < domain.TransactionPending || *q.Status > domain.TransactionRejected {
+			return ListResult{}, fmt.Errorf("%w: invalid status", ErrInvalidInput)
+		}
+		st := *q.Status
+		statusFilter = &st
+	}
 
 	acc, err := s.accounts.Get(ctx, q.UserID, q.AccountID)
 	if err != nil {
@@ -220,6 +229,7 @@ func (s *Service) ListAccountTransactions(ctx context.Context, q ListQuery) (Lis
 	page, err := s.repo.List(ctx, q.UserID, Filter{
 		AccountID: q.AccountID,
 		From:      from,
+		Status:    statusFilter,
 		To:        to,
 		After:     after,
 		Limit:     limit,
