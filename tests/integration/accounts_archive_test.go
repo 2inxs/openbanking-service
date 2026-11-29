@@ -12,6 +12,15 @@ import (
 	"github.com/2inxs/openbanking-service/internal/infrastructure/postgres"
 )
 
+func mustNewID(t *testing.T, gen identifier.UUIDGenerator) string {
+	t.Helper()
+	id, err := gen.NewID()
+	if err != nil {
+		t.Fatalf("new uuid: %v", err)
+	}
+	return id
+}
+
 func TestAccountIsArchivedPersistence(t *testing.T) {
 	ctx := context.Background()
 	pool, err := postgres.Open(ctx, databaseConfig(t))
@@ -21,9 +30,9 @@ func TestAccountIsArchivedPersistence(t *testing.T) {
 	defer pool.Close()
 
 	gen := identifier.UUIDGenerator{}
-	userID := domain.UserID(gen.NewID())
-	bankID := domain.BankID(gen.NewID())
-	accID := domain.AccountID(gen.NewID())
+	userID := domain.UserID(mustNewID(t, gen))
+	bankID := domain.BankID(mustNewID(t, gen))
+	accID := domain.AccountID(mustNewID(t, gen))
 	bankCode := "arch_" + string(bankID)[:8]
 
 	t.Cleanup(func() {
