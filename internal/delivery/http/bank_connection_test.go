@@ -16,8 +16,11 @@ import (
 )
 
 const (
-	demoUser domain.UserID = "user-1"
-	mockID   domain.BankID = "bank-1"
+	demoUser      domain.UserID = "user-1"
+	mockID        domain.BankID = "bank-1"
+	ownConnID                   = "11111111-1111-4111-8111-111111111111"
+	foreignConnID               = "22222222-2222-4222-8222-222222222222"
+	missingConnID               = "33333333-3333-4333-8333-333333333333"
 )
 
 type banksStub struct{}
@@ -91,8 +94,12 @@ func newConnectionMux(conns *connectionsStub, client *bankClientStub) *http.Serv
 }
 
 func serve(mux *http.ServeMux, method, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+	mux.ServeHTTP(rec, req)
 	return rec
 }
 
@@ -149,13 +156,13 @@ func TestConnectBankErrors(t *testing.T) {
 func TestGetConnection(t *testing.T) {
 	synced := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
 	conns := &connectionsStub{items: []domain.BankConnection{
-		{ID: "own", UserID: demoUser, BankID: mockID, BankCode: "mockbank", Status: domain.ConnectionError, LastSyncedAt: &synced},
-		{ID: "foreign", UserID: "user-2", BankID: mockID, Status: domain.ConnectionActive},
+		{ID: ownConnID, UserID: demoUser, BankID: mockID, BankCode: "mockbank", Status: domain.ConnectionError, LastSyncedAt: &synced},
+		{ID: foreignConnID, UserID: "user-2", BankID: mockID, BankCode: "mockbank", Status: domain.ConnectionActive},
 	}}
 	client := &bankClientStub{}
 	mux := newConnectionMux(conns, client)
 
-	rec := serve(mux, http.MethodGet, "/api/v1/bank-connections/own", "")
+	rec := serve(mux, http.MethodGet, "/api/v1/bank-connections/"+ownConnID, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("own: status %d, body %s", rec.Code, rec.Body)
 	}

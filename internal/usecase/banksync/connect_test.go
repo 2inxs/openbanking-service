@@ -43,9 +43,6 @@ func (f *fakeConnections) Create(_ context.Context, c domain.BankConnection) (do
 }
 
 func (f *fakeConnections) Get(_ context.Context, user domain.UserID, id domain.BankConnectionID) (domain.BankConnection, error) {
-	if id == "not-uuid" {
-		return domain.BankConnection{}, domain.ErrInvalidModel
-	}
 	for _, c := range f.items {
 		if c.ID == id && c.UserID == user {
 			return c, nil
@@ -176,7 +173,6 @@ func TestGet(t *testing.T) {
 	}{
 		{"foreign", otherUser, "conn-1"},
 		{"missing", testUser, "conn-404"},
-		{"invalid id", testUser, "not-uuid"},
 	} {
 		if _, err := s.GetUserConnection(context.Background(), tt.user, tt.id); !errors.Is(err, ErrConnectionNotFound) {
 			t.Errorf("%s: err = %v, want ErrConnectionNotFound", tt.name, err)

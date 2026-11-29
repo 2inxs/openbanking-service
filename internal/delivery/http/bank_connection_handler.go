@@ -1,7 +1,6 @@
 package httpdelivery
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -43,12 +42,8 @@ func (h *BankConnectionHandler) RegisterRoutes(mux *http.ServeMux) {
 }
 
 func (h *BankConnectionHandler) Connect(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
 	var req connectBankRequest
-	if err := dec.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "validation.invalid_body", "Некорректное тело запроса")
+	if !decodeJSON(w, r, &req) {
 		return
 	}
 	bankCode := strings.TrimSpace(req.BankCode)

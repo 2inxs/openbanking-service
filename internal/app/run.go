@@ -3,12 +3,18 @@ package app
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/2inxs/openbanking-service/internal/config"
+	httpdelivery "github.com/2inxs/openbanking-service/internal/delivery/http"
+	"github.com/2inxs/openbanking-service/internal/domain"
 	"github.com/2inxs/openbanking-service/internal/infrastructure/cache"
 	"github.com/2inxs/openbanking-service/internal/infrastructure/cbr"
+	"github.com/2inxs/openbanking-service/internal/infrastructure/identifier"
+	"github.com/2inxs/openbanking-service/internal/infrastructure/openbanking"
 	"github.com/2inxs/openbanking-service/internal/infrastructure/postgres"
+	"github.com/2inxs/openbanking-service/internal/usecase/banksync"
 	"github.com/2inxs/openbanking-service/internal/usecase/currency"
 )
 
@@ -35,10 +41,6 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		RequestTimeout:  cfg.Rates.RequestTimeout,
 	}, logger)
 
-	application := New(cfg, logger)
-	application.AddWorker(refresher.Run)
-
-	/* Для дальнейшей сборки App
 	mockBankClient, err := openbanking.NewClient(cfg.MockBank.BaseURL, string(cfg.MockBank.Token))
 	bankSvc := banksync.NewService(
 		postgres.NewBankRepository(pool),
@@ -47,7 +49,11 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		identifier.UUIDGenerator{},
 	)
 	demoUser := domain.UserID(cfg.DemoUserID)
+
 	connectionHandler := httpdelivery.NewBankConnectionHandler(bankSvc, func(*http.Request) domain.UserID { return demoUser })
-	*/
+	rateHandler := httpdelivery.NewRateHandler(currencySvc)
+
+	application := New(cfg, logger, connectionHandler.RegisterRoutes, rateHandler.RegisterRoutes)
+	application.AddWorker(refresher.Run)
 	return application.Run(ctx)
 }

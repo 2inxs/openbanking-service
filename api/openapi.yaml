@@ -178,6 +178,12 @@ paths:
                 $ref: "#/components/schemas/BankConnection"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "415":
+          description: Тело запроса не в формате application/json
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "502":
           $ref: "#/components/responses/UpstreamError"
         "500":
