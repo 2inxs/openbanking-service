@@ -2,10 +2,18 @@ package banksync
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/2inxs/openbanking-service/internal/domain"
 	"github.com/2inxs/openbanking-service/internal/domain/money"
+)
+
+// Ошибки от клиента банка
+var (
+	ErrBankUnauthorized = errors.New("bank: access denied")         // токен не принят (401)
+	ErrBankUnavailable  = errors.New("bank: unavailable")           // сеть, таймаут, 5xx, неожиданный статус
+	ErrBankInvalidData  = errors.New("bank: invalid response data") // ответ не по стандарту
 )
 
 // BankAccount - счет из банка в формате приложения, без локальных ID

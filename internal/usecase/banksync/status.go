@@ -15,7 +15,7 @@ var allowedTransitions = map[domain.ConnectionStatusID][]domain.ConnectionStatus
 }
 
 // CanTransition сообщает, разрешён ли переход статуса подключения
-func CanTransition(from, to domain.ConnectionStatusID) bool {
+func canTransition(from, to domain.ConnectionStatusID) bool {
 	if !from.Valid() || !to.Valid() {
 		return false
 	}

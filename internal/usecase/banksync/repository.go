@@ -6,15 +6,14 @@ import (
 	"time"
 
 	"github.com/2inxs/openbanking-service/internal/domain"
+	"github.com/2inxs/openbanking-service/internal/usecase/transaction"
 )
 
+// Ошибки репозитория
 var (
 	ErrConnectionNotFound = errors.New("bank connection: not found")
 	ErrConnectionConflict = errors.New("bank connection: identity or ownership conflict")
 	ErrBankNotFound       = errors.New("bank: not found")
-	ErrBankUnauthorized   = errors.New("bank: access denied")         // токен не принят (401)
-	ErrBankUnavailable    = errors.New("bank: unavailable")           // сеть, таймаут, 5xx, неожиданный статус
-	ErrBankInvalidData    = errors.New("bank: invalid response data") // ответ не по стандарту
 )
 
 type ConnectionRepository interface {
@@ -23,10 +22,6 @@ type ConnectionRepository interface {
 	GetByBank(context.Context, domain.UserID, domain.BankID) (domain.BankConnection, error)
 	// UpdateSyncState requires the version returned by Get; a stale version is a conflict.
 	UpdateSyncState(context.Context, domain.UserID, domain.BankConnectionID, int64, ConnectionSyncState) (domain.BankConnection, error)
-}
-
-type IDGenerator interface {
-	NewID() (string, error)
 }
 
 type ConnectionSyncState struct {
@@ -49,4 +44,16 @@ type AccountRepository interface {
 
 type BankRepository interface {
 	GetByCode(ctx context.Context, code domain.BankCode) (domain.BankID, error)
+}
+
+type Repositories struct {
+	Accounts     AccountRepository
+	Connections  ConnectionRepository
+	Transactions transaction.Repository
+}
+
+// TransactionRunner saves prepared bank data atomically; fetch bank responses before Within.
+// Repositories are valid only inside the callback and must not be used concurrently.
+type TransactionRunner interface {
+	Within(context.Context, func(Repositories) error) error
 }
