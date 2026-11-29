@@ -23,19 +23,22 @@ const (
 	maxStrictIDLen = 128
 )
 
+// AccountReader проверяет существование и принадлежность счёта пользователю.
 type AccountReader interface {
 	Get(ctx context.Context, userID domain.UserID, id domain.AccountID) (domain.Account, error)
 }
 
+// ListQuery описывает параметры выборки операций по счёту за период с курсорной пагинацией.
 type ListQuery struct {
 	UserID    domain.UserID
 	AccountID domain.AccountID
-	From      *time.Time
-	To        *time.Time
+	From      *time.Time // Включительно (>= From)
+	To        *time.Time // Исключительно (< To)
 	After     *Cursor
 	Limit     int
 }
 
+// TransactionItem представляет операцию по счёту на уровне сценариев (без транспортных тегов).
 type TransactionItem struct {
 	ID                    domain.TransactionID
 	AccountID             domain.AccountID
@@ -57,6 +60,7 @@ type TransactionItem struct {
 	MCC                   string
 }
 
+// ListResult возвращает страницу операций и курсор для следующей страницы (nil, если записей больше нет).
 type ListResult struct {
 	Items []TransactionItem
 	Next  *Cursor
@@ -68,7 +72,10 @@ type Service struct {
 }
 
 func NewService(accounts AccountReader, repo Repository) *Service {
-	return &Service{accounts: accounts, repo: repo}
+	return &Service{
+		accounts: accounts,
+		repo:     repo,
+	}
 }
 
 func validateStrictID(raw string) error {
@@ -115,7 +122,10 @@ func validateCursor(after *Cursor) (*Cursor, error) {
 	if err := validateStrictID(string(after.ID)); err != nil {
 		return nil, fmt.Errorf("%w: invalid cursor id", ErrInvalidInput)
 	}
-	return &Cursor{OccurredAt: after.OccurredAt.UTC(), ID: after.ID}, nil
+	return &Cursor{
+		OccurredAt: after.OccurredAt.UTC(),
+		ID:         after.ID,
+	}, nil
 }
 
 func normalizeLimit(limit int) (int, error) {
@@ -135,6 +145,7 @@ func mapRecord(rec Record, acc domain.Account) (TransactionItem, error) {
 	if rec.OccurredAt.IsZero() {
 		return TransactionItem{}, fmt.Errorf("%w: record occurred_at must not be zero", ErrInvalidInput)
 	}
+
 	item := TransactionItem{
 		ID:                    rec.Transaction.ID,
 		AccountID:             rec.Transaction.AccountID,
@@ -151,6 +162,7 @@ func mapRecord(rec Record, acc domain.Account) (TransactionItem, error) {
 		MerchantName:          rec.Transaction.MerchantName,
 		MCC:                   rec.Transaction.MCC,
 	}
+
 	if rec.Transaction.OriginalValue != nil {
 		amt := rec.Transaction.OriginalValue.Amount
 		cur := rec.Transaction.OriginalValue.Currency
@@ -165,9 +177,12 @@ func mapRecord(rec Record, acc domain.Account) (TransactionItem, error) {
 		t := rec.Transaction.ValueAt.UTC()
 		item.ValueAt = &t
 	}
+
 	return item, nil
 }
 
+// ListAccountTransactions возвращает страницу операций по счёту пользователя за период [From, To).
+// Стабильная сортировка: OccurredAt DESC, ID DESC — записи с одинаковым временем не теряются при пагинации.
 func (s *Service) ListAccountTransactions(ctx context.Context, q ListQuery) (ListResult, error) {
 	if s == nil || s.accounts == nil || s.repo == nil {
 		return ListResult{}, ErrInvalidInput
@@ -190,6 +205,7 @@ func (s *Service) ListAccountTransactions(ctx context.Context, q ListQuery) (Lis
 	if err != nil {
 		return ListResult{}, err
 	}
+
 	acc, err := s.accounts.Get(ctx, q.UserID, q.AccountID)
 	if err != nil {
 		if errors.Is(err, domain.ErrAccountNotFound) {
@@ -200,6 +216,7 @@ func (s *Service) ListAccountTransactions(ctx context.Context, q ListQuery) (Lis
 	if acc.UserID != q.UserID || acc.ID != q.AccountID {
 		return ListResult{}, ErrAccountNotFound
 	}
+
 	page, err := s.repo.List(ctx, q.UserID, Filter{
 		AccountID: q.AccountID,
 		From:      from,
@@ -213,6 +230,7 @@ func (s *Service) ListAccountTransactions(ctx context.Context, q ListQuery) (Lis
 		}
 		return ListResult{}, err
 	}
+
 	items := make([]TransactionItem, 0, len(page.Items))
 	for _, rec := range page.Items {
 		item, err := mapRecord(rec, acc)
@@ -221,18 +239,27 @@ func (s *Service) ListAccountTransactions(ctx context.Context, q ListQuery) (Lis
 		}
 		items = append(items, item)
 	}
+
 	sort.SliceStable(items, func(i, j int) bool {
 		if !items[i].OccurredAt.Equal(items[j].OccurredAt) {
 			return items[i].OccurredAt.After(items[j].OccurredAt)
 		}
 		return items[i].ID > items[j].ID
 	})
+
 	var next *Cursor
 	if page.Next != nil {
 		if _, err := validateCursor(page.Next); err != nil {
 			return ListResult{}, err
 		}
-		next = &Cursor{OccurredAt: page.Next.OccurredAt.UTC(), ID: page.Next.ID}
+		next = &Cursor{
+			OccurredAt: page.Next.OccurredAt.UTC(),
+			ID:         page.Next.ID,
+		}
 	}
-	return ListResult{Items: items, Next: next}, nil
+
+	return ListResult{
+		Items: items,
+		Next:  next,
+	}, nil
 }

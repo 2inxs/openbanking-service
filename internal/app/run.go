@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -14,14 +13,15 @@ import (
 	"github.com/2inxs/openbanking-service/internal/domain"
 	"github.com/2inxs/openbanking-service/internal/infrastructure/cache"
 	"github.com/2inxs/openbanking-service/internal/infrastructure/cbr"
+	"github.com/2inxs/openbanking-service/internal/infrastructure/identifier"
+	"github.com/2inxs/openbanking-service/internal/infrastructure/openbanking"
 	"github.com/2inxs/openbanking-service/internal/infrastructure/postgres"
 	"github.com/2inxs/openbanking-service/internal/usecase/account"
+	"github.com/2inxs/openbanking-service/internal/usecase/banksync"
 	"github.com/2inxs/openbanking-service/internal/usecase/currency"
 	"github.com/2inxs/openbanking-service/internal/usecase/transaction"
 	"github.com/2inxs/openbanking-service/pkg/logger"
 )
-
-const defaultDemoUserID = "00000000-0000-4000-8000-000000000100"
 
 func isValidUUID(s string) bool {
 	if len(s) != 36 {
@@ -48,10 +48,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return nil
 	}
 
-	rawDemoUser := defaultDemoUserID
-	if envUser := strings.TrimSpace(os.Getenv("DEMO_USER_ID")); envUser != "" {
-		rawDemoUser = envUser
-	}
+	rawDemoUser := strings.TrimSpace(string(cfg.DemoUserID))
 	if !isValidUUID(rawDemoUser) {
 		return fmt.Errorf("invalid DEMO_USER_ID: expected UUID format")
 	}
@@ -75,6 +72,17 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		RequestTimeout:  cfg.Rates.RequestTimeout,
 	}, log)
 
+	mockBankClient, err := openbanking.NewClient(cfg.MockBank.BaseURL, string(cfg.MockBank.Token))
+	if err != nil {
+		return fmt.Errorf("mock bank client: %w", err)
+	}
+	bankSvc := banksync.NewService(
+		postgres.NewBankRepository(pool),
+		postgres.NewConnectionRepository(pool),
+		map[domain.BankCode]banksync.BankClient{"mockbank": mockBankClient},
+		identifier.UUIDGenerator{},
+	)
+
 	accountRepo := postgres.NewAccountRepository(pool)
 	transactionRepo := postgres.NewTransactionRepository(pool)
 
@@ -89,12 +97,14 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	healthHandler := httpdelivery.NewHealthHandler(pool)
 	accountHandler := httpdelivery.NewAccountHandler(accountSvc, currentUser)
 	transactionHandler := httpdelivery.NewTransactionHandler(transactionSvc, currentUser)
+	connectionHandler := httpdelivery.NewBankConnectionHandler(bankSvc, currentUser)
 	rateHandler := httpdelivery.NewRateHandler(currencySvc)
 
 	application := New(cfg, log,
 		healthHandler.RegisterRoutes,
 		accountHandler.RegisterRoutes,
 		transactionHandler.RegisterRoutes,
+		connectionHandler.RegisterRoutes,
 		rateHandler.RegisterRoutes,
 	)
 	application.AddWorker(refresher.Run)

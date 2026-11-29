@@ -3,13 +3,12 @@ package httpdelivery
 import (
 	"encoding/json"
 	"errors"
-	"log/slog"
+	"io"
+	"mime"
 	"net/http"
-	"strings"
-
-	"github.com/2inxs/openbanking-service/internal/domain"
-	"github.com/2inxs/openbanking-service/internal/usecase/currency"
 )
+
+const maxBodyBytes = 1 << 20
 
 type ErrorResponse struct {
 	Code    string `json:"code"`
@@ -26,48 +25,23 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, ErrorResponse{Code: code, Message: message})
 }
 
-func writeUsecaseError(w http.ResponseWriter, r *http.Request, err error) {
-	status, code, msg := resolveError(err)
-	if status >= http.StatusInternalServerError {
-		slog.ErrorContext(r.Context(), "request failed",
-			slog.String("method", r.Method),
-			slog.String("path", r.URL.Path),
-			slog.String("error", err.Error()),
-		)
-	}
-	writeError(w, status, code, msg)
-}
-
-func resolveError(err error) (int, string, string) {
-	switch {
-	case errors.Is(err, domain.ErrAccountNotFound):
-		return http.StatusNotFound, "account.not_found", "Счёт не найден"
-	case errors.Is(err, domain.ErrInvalidModel):
-		return http.StatusBadRequest, "validation.invalid_input", "Некорректные параметры запроса"
-	case errors.Is(err, currency.ErrInvalidCurrency):
-		return http.StatusBadRequest, "currency.invalid_code", "Некорректный код валюты"
-	case errors.Is(err, currency.ErrRateNotFound):
-		return http.StatusNotFound, "currency.rate_not_found", "Курс для указанной валюты не найден"
-	default:
-		return http.StatusInternalServerError, "internal.error", "Внутренняя ошибка сервера"
-	}
-}
-
-func isUUID(s string) bool {
-	if len(s) != 36 {
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, "validation.unsupported_media_type", "ожидается Content-type: application/json")
 		return false
 	}
-	for i, r := range s {
-		switch i {
-		case 8, 13, 18, 23:
-			if r != '-' {
-				return false
-			}
-		default:
-			if !strings.ContainsRune("0123456789abcdefABCDEF", r) {
-				return false
-			}
-		}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dst); err != nil {
+		writeError(w, http.StatusBadRequest, "validation.invalid_body", "Некорректное тело запроса")
+		return false
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "validation.invalid_body", "Некорректное тело запроса")
+		return false
 	}
 	return true
 }

@@ -10,9 +10,9 @@ import (
 )
 
 type RateResponse struct {
-	Currency   string
-	RateDate   string
-	RUBPerUnit string
+	Currency   string `json:"currency_code"`
+	RateDate   string `json:"rate_date"`
+	RUBPerUnit string `json:"rub_per_unit"`
 }
 
 type RateHandler struct {
@@ -37,7 +37,8 @@ func (h *RateHandler) GetRate(w http.ResponseWriter, r *http.Request) {
 	if rawDate := strings.TrimSpace(r.URL.Query().Get("date")); rawDate != "" {
 		parsed, err := time.Parse("2006-01-02", rawDate)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "validation.invalid_date", "Некорректный формат даты, ожидается YYYY-MM-DD")
+			writeError(w, http.StatusBadRequest,
+				"validation.invalid_date", "Некорректный формат даты, ожидается YYYY-MM-DD")
 			return
 		}
 		targetDate = &parsed
