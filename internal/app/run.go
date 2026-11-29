@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -42,6 +43,9 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	}, logger)
 
 	mockBankClient, err := openbanking.NewClient(cfg.MockBank.BaseURL, string(cfg.MockBank.Token))
+	if err != nil {
+		return fmt.Errorf("mock bank client: %w", err)
+	}
 	bankSvc := banksync.NewService(
 		postgres.NewBankRepository(pool),
 		postgres.NewConnectionRepository(pool),
