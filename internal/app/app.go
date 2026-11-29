@@ -23,12 +23,15 @@ type App struct {
 	workers         []func(context.Context) error
 }
 
-func New(cfg config.Config, logger *slog.Logger) *App {
+func New(cfg config.Config, logger *slog.Logger, routes ...func(*http.ServeMux)) *App {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
 	mux := http.NewServeMux()
+	for _, register := range routes {
+		register(mux)
+	}
 	handler := middleware.RequestID(
 		middleware.Logging(logger)(
 			middleware.Recover(logger)(mux),
