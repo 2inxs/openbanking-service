@@ -22,9 +22,6 @@ func NewService(banks BankRepository, connections ConnectionRepository, clients 
 }
 
 func (s *Service) WithSync(runner TransactionRunner, now func() time.Time) *Service {
-	if now == nil {
-		now = time.Now
-	}
 	s.runner = runner
 	s.now = now
 	return s

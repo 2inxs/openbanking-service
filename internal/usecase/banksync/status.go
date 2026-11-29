@@ -24,3 +24,9 @@ func canTransition(from, to domain.ConnectionStatusID) bool {
 	}
 	return slices.Contains(allowedTransitions[from], to)
 }
+
+// canSync сообщает, можно ли запускать синхронизацию подключения в этом статусе:
+// active обычная синхронизация, error повторная попытка после сбоя.
+func canSync(status domain.ConnectionStatusID) bool {
+	return status == domain.ConnectionActive || status == domain.ConnectionError
+}

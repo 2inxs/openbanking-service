@@ -11,9 +11,11 @@ import (
 
 // Ошибки репозитория
 var (
-	ErrConnectionNotFound = errors.New("bank connection: not found")
-	ErrConnectionConflict = errors.New("bank connection: identity or ownership conflict")
-	ErrBankNotFound       = errors.New("bank: not found")
+	ErrConnectionNotFound    = errors.New("bank connection: not found")
+	ErrConnectionConflict    = errors.New("bank connection: identity or ownership conflict")
+	ErrBankNotFound          = errors.New("bank: not found")
+	ErrConnectionNotSyncable = errors.New("bank: not syncable")
+	ErrSyncInProgress        = errors.New("bank: sync in progress")
 )
 
 type ConnectionRepository interface {
