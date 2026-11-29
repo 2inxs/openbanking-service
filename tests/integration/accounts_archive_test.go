@@ -41,7 +41,7 @@ func TestAccountIsArchivedPersistence(t *testing.T) {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, string(userID))
 	})
 
-	if _, err := pool.Exec(ctx, `INSERT INTO users (id, email, display_name) VALUES ($1, $2, 'Archive Test')`, string(userID), "arch_"+string(userID)[:8]+"@example.test"); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO users (id, email, password_hash, display_name) VALUES ($1, $2, '$2a$10$testplaceholderhash', 'Archive Test')`, string(userID), "arch_"+string(userID)[:8]+"@example.test"); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO banks (id, code, name, base_url) VALUES ($1, $2, 'Archive Bank', 'http://localhost')`, string(bankID), bankCode); err != nil {
