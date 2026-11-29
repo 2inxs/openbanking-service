@@ -95,6 +95,7 @@ type Account struct {
 	Name              string
 	Type              AccountTypeID
 	Status            AccountStatusID
+	IsArchived        bool
 	Currency          money.Currency
 	Balance           *BalanceSnapshot // nil — остаток неизвестен, а не равен нулю.
 }

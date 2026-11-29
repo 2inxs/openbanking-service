@@ -140,6 +140,14 @@ func (r *TransactionRepository) List(ctx context.Context, user domain.UserID, f 
 	if (f.From != nil && f.From.IsZero()) || (f.To != nil && f.To.IsZero()) || (f.From != nil && f.To != nil && !f.From.Before(*f.To)) {
 		return tr.Page{}, domain.ErrInvalidModel
 	}
+	var statusParam *string
+	if f.Status != nil {
+		s, ok := txStatuses[*f.Status]
+		if !ok {
+			return tr.Page{}, domain.ErrInvalidModel
+		}
+		statusParam = &s
+	}
 	var afterTime *time.Time
 	var afterID any
 	if f.After != nil {
@@ -161,7 +169,8 @@ func (r *TransactionRepository) List(ctx context.Context, user domain.UserID, f 
 	}
 	rows, err := r.db.Query(ctx, `SELECT `+transactionColumns+` FROM transactions t JOIN accounts a ON a.id=t.account_id
  WHERE a.user_id=$1 AND t.account_id=$2 AND ($3::timestamptz IS NULL OR t.occurred_at >= $3) AND ($4::timestamptz IS NULL OR t.occurred_at < $4)
- AND ($5::timestamptz IS NULL OR (t.occurred_at,t.id)<($5,$6::uuid)) ORDER BY t.occurred_at DESC,t.id DESC LIMIT $7`, string(user), string(f.AccountID), f.From, f.To, afterTime, afterID, f.Limit+1)
+ AND ($5::timestamptz IS NULL OR (t.occurred_at,t.id)<($5,$6::uuid)) AND ($8::text IS NULL OR t.status = $8) ORDER BY t.occurred_at DESC,t.id DESC LIMIT $7`,
+		string(user), string(f.AccountID), f.From, f.To, afterTime, afterID, f.Limit+1, statusParam)
 	if err != nil {
 		return tr.Page{}, transactionError(err)
 	}

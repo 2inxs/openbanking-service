@@ -75,7 +75,7 @@ func (h *AccountHandler) ListAccounts(w http.ResponseWriter, r *http.Request) {
 
 	items := make([]AccountResponse, 0, len(summaries))
 	for _, s := range summaries {
-		if !includeArchived && s.Status == domain.AccountClosed {
+		if !includeArchived && s.IsArchived {
 			continue
 		}
 		items = append(items, toAccountResponse(s))
