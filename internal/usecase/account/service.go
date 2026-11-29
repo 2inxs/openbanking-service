@@ -31,6 +31,7 @@ type AccountSummary struct {
 	ID                domain.AccountID
 	UserID            domain.UserID
 	BankID            domain.BankID
+	BankCode          domain.BankCode
 	ConnectionID      domain.BankConnectionID
 	ExternalAccountID string
 	Number            string
@@ -69,6 +70,7 @@ func validateAndMapAccount(a domain.Account) (AccountSummary, error) {
 		ID:                a.ID,
 		UserID:            a.UserID,
 		BankID:            a.BankID,
+		BankCode:          a.BankCode,
 		ConnectionID:      a.ConnectionID,
 		ExternalAccountID: a.ExternalAccountID,
 		Number:            a.Number,

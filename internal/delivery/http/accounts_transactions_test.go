@@ -127,9 +127,9 @@ func TestHealthAccountsAndTransactionsHTTP(t *testing.T) {
 	accRepo := &stubAccRepo{
 		items: map[domain.AccountID]domain.Account{
 			activeAccID: {
-				ID:       activeAccID,
-				UserID:   testUserID,
-				BankID:   "mockbank",
+				ID:     activeAccID,
+				UserID: testUserID,
+				BankID: "bank-1", BankCode: "mockbank",
 				Number:   "40817810000000000001",
 				Name:     "Основной",
 				Type:     domain.AccountCurrent,
@@ -141,9 +141,9 @@ func TestHealthAccountsAndTransactionsHTTP(t *testing.T) {
 				},
 			},
 			closedAccID: {
-				ID:       closedAccID,
-				UserID:   testUserID,
-				BankID:   "mockbank",
+				ID:     closedAccID,
+				UserID: testUserID,
+				BankID: "bank-1", BankCode: "mockbank",
 				Number:   "40817810000000000002",
 				Name:     "Закрытый",
 				Type:     domain.AccountSavings,
@@ -151,9 +151,9 @@ func TestHealthAccountsAndTransactionsHTTP(t *testing.T) {
 				Currency: money.RUB,
 			},
 			foreignAccID: {
-				ID:       foreignAccID,
-				UserID:   otherUserID,
-				BankID:   "mockbank",
+				ID:     foreignAccID,
+				UserID: otherUserID,
+				BankID: "bank-1", BankCode: "mockbank",
 				Number:   "40817810000000009999",
 				Name:     "Чужой",
 				Type:     domain.AccountCurrent,

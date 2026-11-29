@@ -13,6 +13,8 @@ import (
 // Локальные ID не совпадают с внешними идентификаторами, выданными банком.
 type UserID string
 type BankID string
+
+type BankCode string
 type AccountID string
 type BankConnectionID string
 type BankCustomerID string
@@ -86,6 +88,7 @@ type Account struct {
 	ID                AccountID
 	UserID            UserID
 	BankID            BankID
+	BankCode          BankCode
 	ConnectionID      BankConnectionID // Может отсутствовать у счёта из выписки.
 	ExternalAccountID string
 	Number            string

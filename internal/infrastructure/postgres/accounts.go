@@ -23,6 +23,7 @@ var (
 func NewAccountRepository(db DBTX) *AccountRepository { return &AccountRepository{db: db} }
 
 const accountColumns = `id::text, user_id::text, bank_id::text,
+ (SELECT code FROM banks WHERE banks.id = accounts.bank_id),
  COALESCE(bank_connection_id::text,''), COALESCE(external_account_id,''),
  COALESCE(account_number,''), name, type, status, currency_code,
  reported_balance::text, balance_as_of`
@@ -41,7 +42,7 @@ func scanAccount(row pgx.Row) (domain.Account, error) {
 	var typ, status string
 	var balance *string
 	var asOf *time.Time
-	if err := row.Scan(&a.ID, &a.UserID, &a.BankID, &a.ConnectionID, &a.ExternalAccountID,
+	if err := row.Scan(&a.ID, &a.UserID, &a.BankID, &a.BankCode, &a.ConnectionID, &a.ExternalAccountID,
 		&a.Number, &a.Name, &typ, &status, &a.Currency, &balance, &asOf); err != nil {
 		return a, repositoryError(err, domain.ErrAccountNotFound, domain.ErrAccountConflict)
 	}

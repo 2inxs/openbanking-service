@@ -103,7 +103,7 @@ func (h *AccountHandler) GetAccount(w http.ResponseWriter, r *http.Request) {
 func toAccountResponse(s account.AccountSummary) AccountResponse {
 	resp := AccountResponse{
 		ID:       string(s.ID),
-		BankCode: string(s.BankID),
+		BankCode: string(s.BankCode),
 		Number:   s.Number,
 		Name:     s.Name,
 		Type:     accountTypeNames[s.Type],
