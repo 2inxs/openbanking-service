@@ -7,17 +7,6 @@ import (
 	"github.com/2inxs/openbanking-service/internal/domain"
 )
 
-type Service struct {
-	banks       BankRepository
-	connections ConnectionRepository
-	clients     map[domain.BankCode]BankClient
-	ids         IDGenerator
-}
-
-func NewService(banks BankRepository, connections ConnectionRepository, clients map[domain.BankCode]BankClient, ids IDGenerator) *Service {
-	return &Service{banks: banks, connections: connections, clients: clients, ids: ids}
-}
-
 // ConnectBank подключает банк пользователю или возвращает существующее подключение
 // created = true, если подключение создано этим вызовом
 func (s *Service) ConnectBank(ctx context.Context, user domain.UserID, code domain.BankCode) (domain.BankConnection, bool, error) {
@@ -64,7 +53,7 @@ func (s *Service) GetUserConnection(ctx context.Context, user domain.UserID, id 
 // reconnect возвращает существующее подключение.
 // Если оно в статусе error или disconnected сначала заново проверяет доступ к банку и переводит подключение в active.
 func (s *Service) reconnect(ctx context.Context, user domain.UserID, existing domain.BankConnection, client BankClient) (domain.BankConnection, bool, error) {
-	if existing.Status == domain.ConnectionActive || !CanTransition(existing.Status, domain.ConnectionActive) {
+	if existing.Status == domain.ConnectionActive || !canTransition(existing.Status, domain.ConnectionActive) {
 		return existing, false, nil
 	}
 	if _, err := client.Accounts(ctx); err != nil {
