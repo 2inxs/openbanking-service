@@ -15,7 +15,7 @@ var allowedTransitions = map[domain.ConnectionStatusID][]domain.ConnectionStatus
 }
 
 // CanTransition сообщает, разрешён ли переход статуса подключения
-func CanTransition(from, to domain.ConnectionStatusID) bool {
+func canTransition(from, to domain.ConnectionStatusID) bool {
 	if !from.Valid() || !to.Valid() {
 		return false
 	}
@@ -23,4 +23,10 @@ func CanTransition(from, to domain.ConnectionStatusID) bool {
 		return true
 	}
 	return slices.Contains(allowedTransitions[from], to)
+}
+
+// canSync сообщает, можно ли запускать синхронизацию подключения в этом статусе:
+// active обычная синхронизация, error повторная попытка после сбоя.
+func canSync(status domain.ConnectionStatusID) bool {
+	return status == domain.ConnectionActive || status == domain.ConnectionError
 }
