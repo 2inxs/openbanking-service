@@ -13,13 +13,11 @@ import (
 
 var syncNow = time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 
-// syncStore общее хранилище фейков: подключение и счета (ключ локальный ID)
-// syncRunner откатывает его к копии, если колбэк вернул ошибку, как настоящая транзакция
 type syncStore struct {
-	conn       domain.BankConnection
-	accounts   map[domain.AccountID]domain.Account
-	failUpsert bool
-	conflict   bool // UpdateSyncState вернёт конфликт версии
+	conn         domain.BankConnection
+	accounts     map[domain.AccountID]domain.Account
+	failUpsertOn string
+	conflict     bool
 }
 
 func (s *syncStore) Get(_ context.Context, user domain.UserID, id domain.BankConnectionID) (domain.BankConnection, error) {
@@ -46,7 +44,6 @@ func (s *syncStore) GetByBank(context.Context, domain.UserID, domain.BankID) (do
 	panic("not used")
 }
 
-// byExternal находит счёт по внешнему ID банка
 func (s *syncStore) byExternal(external string) (domain.Account, bool) {
 	for _, a := range s.accounts {
 		if a.ExternalAccountID == external {
@@ -56,12 +53,10 @@ func (s *syncStore) byExternal(external string) (domain.Account, bool) {
 	return domain.Account{}, false
 }
 
-// syncAccounts репозиторий счетов поверх syncStore
 type syncAccounts struct{ *syncStore }
 
-// UpsertExternal: новый внешний ID вставка, известный обновление с прежним локальным ID
 func (r syncAccounts) UpsertExternal(_ context.Context, a domain.Account) (domain.Account, error) {
-	if r.failUpsert {
+	if r.failUpsertOn != "" && a.ExternalAccountID == r.failUpsertOn {
 		return domain.Account{}, errors.New("db is down")
 	}
 	if old, ok := r.byExternal(a.ExternalAccountID); ok {
@@ -105,7 +100,7 @@ func (r syncRunner) Within(_ context.Context, fn func(Repositories) error) error
 		saved.accounts[k] = v
 	}
 	if err := fn(Repositories{Accounts: syncAccounts{r.store}, Connections: r.store}); err != nil {
-		*r.store = saved
+		*r.store = saved // откат
 		return err
 	}
 	return nil
@@ -154,7 +149,6 @@ func sameMoney(a, b money.Money) bool {
 	return a.Currency == b.Currency && a.Amount.Cmp(b.Amount) == 0
 }
 
-// newSyncFixture: подключение active, в банке два рублёвых счёта с остатками
 func newSyncFixture(t *testing.T) (*Service, *syncStore, *syncClient) {
 	t.Helper()
 	store := &syncStore{
@@ -277,7 +271,7 @@ func TestSyncAccountsKeepsDataOnFailure(t *testing.T) {
 			b.Value.Currency = "USD"
 			c.balances["ext-2"] = b
 		}, ErrBankInvalidData},
-		{"save fails", func(s *syncStore, _ *syncClient) { s.failUpsert = true }, nil},
+		{"save fails", func(s *syncStore, _ *syncClient) { s.failUpsertOn = "ext-1" }, nil},
 		{"concurrent sync", func(s *syncStore, _ *syncClient) { s.conflict = true }, ErrSyncInProgress},
 	}
 	for _, tt := range tests {
@@ -298,6 +292,23 @@ func TestSyncAccountsKeepsDataOnFailure(t *testing.T) {
 				t.Fatalf("connection changed: %+v", store.conn)
 			}
 		})
+	}
+}
+
+func TestSyncAccountsRollsBackWhenLaterAccountFails(t *testing.T) {
+	svc, store, _ := newSyncFixture(t)
+	imp := imported("imp-1", "40817810000000000001")
+	store.accounts[imp.ID] = imp
+	store.failUpsertOn = "ext-2"
+
+	if _, err := svc.SyncAccounts(context.Background(), testUser, "conn-1"); err == nil {
+		t.Fatal("want error from second account")
+	}
+	if len(store.accounts) != 1 || store.accounts["imp-1"] != imp {
+		t.Fatalf("accounts changed: %+v", store.accounts)
+	}
+	if store.conn.Version != 1 || store.conn.LastSyncedAt != nil {
+		t.Fatalf("connection changed: %+v", store.conn)
 	}
 }
 

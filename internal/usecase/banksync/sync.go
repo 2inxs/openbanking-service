@@ -154,15 +154,10 @@ func (s *Service) SyncAccounts(ctx context.Context, user domain.UserID, id domai
 				return err
 			}
 		}
-		for _, a := range accounts {
-			if _, err := repos.Accounts.UpsertExternal(ctx, a); err != nil {
-				return err
-			}
-		}
 		return nil
 	})
 	if err != nil {
-		return AccountsSyncResult{}, err
+		return AccountsSyncResult{}, fmt.Errorf("sync accounts for connection %s: %w", conn.ID, err)
 	}
 	return AccountsSyncResult{ConnectionID: conn.ID, AccountsSynced: len(accounts), SyncedAt: now}, nil
 }
