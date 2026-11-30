@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/2inxs/openbanking-service/internal/domain"
@@ -59,6 +60,30 @@ func fetchAccounts(ctx context.Context, client BankClient) ([]fetchedAccount, er
 	return result, nil
 }
 
+// findImportedAccount ищет у пользователя единственный счёт, созданный импортом,
+// который можно безопасно привязать к счёту банка. double == true, если подходящих несколько
+func findImportedAccount(existing []domain.Account, bank domain.BankID, acc BankAccount) (match domain.Account, found, double bool) {
+	if acc.Number == "" {
+		return domain.Account{}, false, false
+	}
+	count := 0
+	for _, a := range existing {
+		if a.BankID == bank && a.ConnectionID == "" && a.ExternalAccountID == "" &&
+			a.Number == acc.Number && a.Currency == acc.Currency {
+			match = a
+			count++
+		}
+	}
+	switch count {
+	case 0:
+		return domain.Account{}, false, false
+	case 1:
+		return match, true, false
+	default:
+		return domain.Account{}, false, true
+	}
+}
+
 func toAccount(conn domain.BankConnection, f fetchedAccount, id domain.AccountID) domain.Account {
 	return domain.Account{
 		ID:                id,
@@ -107,6 +132,28 @@ func (s *Service) SyncAccounts(ctx context.Context, user domain.UserID, id domai
 			}
 			return err
 		}
+		existing, err := repos.Accounts.ListByUser(ctx, user)
+		if err != nil {
+			return err
+		}
+		for i, a := range accounts {
+			if !isKnownExternal(existing, conn.BankID, a.ExternalAccountID) {
+				match, found, double := findImportedAccount(existing, conn.BankID, fetched[i].account)
+				if found {
+					if _, err := repos.Accounts.BindExternal(ctx, user, match.ID, conn.ID, a.ExternalAccountID); err != nil {
+						return err
+					}
+					markBound(existing, match.ID, conn.ID, a.ExternalAccountID)
+				}
+				if double {
+					slog.WarnContext(ctx, "imported account match is double, creating a new one",
+						"connection_id", conn.ID)
+				}
+			}
+			if _, err := repos.Accounts.UpsertExternal(ctx, a); err != nil {
+				return err
+			}
+		}
 		for _, a := range accounts {
 			if _, err := repos.Accounts.UpsertExternal(ctx, a); err != nil {
 				return err
@@ -118,4 +165,25 @@ func (s *Service) SyncAccounts(ctx context.Context, user domain.UserID, id domai
 		return AccountsSyncResult{}, err
 	}
 	return AccountsSyncResult{ConnectionID: conn.ID, AccountsSynced: len(accounts), SyncedAt: now}, nil
+}
+
+// isKnownExternal сообщает, есть ли уже счёт с этим внешним ID банка
+func isKnownExternal(existing []domain.Account, bank domain.BankID, external string) bool {
+	for _, e := range existing {
+		if e.BankID == bank && e.ExternalAccountID == external {
+			return true
+		}
+	}
+	return false
+}
+
+// markBound помечает счёт в списке как привязанный, чтобы он больше не считался кандидатом
+func markBound(existing []domain.Account, id domain.AccountID, conn domain.BankConnectionID, external string) {
+	for j := range existing {
+		if existing[j].ID == id {
+			existing[j].ConnectionID = conn
+			existing[j].ExternalAccountID = external
+			return
+		}
+	}
 }

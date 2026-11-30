@@ -42,6 +42,8 @@ type AccountRepository interface {
 	BindExternal(context.Context, domain.UserID, domain.AccountID, domain.BankConnectionID, string) (domain.Account, error)
 	// UpdateBalance ignores snapshots older than the saved bank balance.
 	UpdateBalance(context.Context, domain.UserID, domain.AccountID, domain.BalanceSnapshot) error
+	// ListByUser returns all accounts of the user; used to find accounts created by statement import.
+	ListByUser(context.Context, domain.UserID) ([]domain.Account, error)
 }
 
 type BankRepository interface {

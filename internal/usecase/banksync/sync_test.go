@@ -13,11 +13,11 @@ import (
 
 var syncNow = time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 
-// syncStore общее хранилище фейков: подключение и счета
+// syncStore общее хранилище фейков: подключение и счета (ключ локальный ID)
 // syncRunner откатывает его к копии, если колбэк вернул ошибку, как настоящая транзакция
 type syncStore struct {
 	conn       domain.BankConnection
-	accounts   map[string]domain.Account
+	accounts   map[domain.AccountID]domain.Account
 	failUpsert bool
 	conflict   bool // UpdateSyncState вернёт конфликт версии
 }
@@ -46,25 +46,52 @@ func (s *syncStore) GetByBank(context.Context, domain.UserID, domain.BankID) (do
 	panic("not used")
 }
 
-func (s *syncStore) UpsertExternal(_ context.Context, a domain.Account) (domain.Account, error) {
-	if s.failUpsert && len(s.accounts) > 0 {
+// byExternal находит счёт по внешнему ID банка
+func (s *syncStore) byExternal(external string) (domain.Account, bool) {
+	for _, a := range s.accounts {
+		if a.ExternalAccountID == external {
+			return a, true
+		}
+	}
+	return domain.Account{}, false
+}
+
+// syncAccounts репозиторий счетов поверх syncStore
+type syncAccounts struct{ *syncStore }
+
+// UpsertExternal: новый внешний ID вставка, известный обновление с прежним локальным ID
+func (r syncAccounts) UpsertExternal(_ context.Context, a domain.Account) (domain.Account, error) {
+	if r.failUpsert {
 		return domain.Account{}, errors.New("db is down")
 	}
-	if old, ok := s.accounts[a.ExternalAccountID]; ok {
+	if old, ok := r.byExternal(a.ExternalAccountID); ok {
 		a.ID = old.ID
 	}
-	s.accounts[a.ExternalAccountID] = a
+	r.accounts[a.ID] = a
 	return a, nil
 }
 
-type syncAccounts struct{ *syncStore }
+func (r syncAccounts) BindExternal(_ context.Context, _ domain.UserID, id domain.AccountID, conn domain.BankConnectionID, external string) (domain.Account, error) {
+	a := r.accounts[id]
+	a.ConnectionID, a.ExternalAccountID = conn, external
+	r.accounts[id] = a
+	return a, nil
+}
+
+func (r syncAccounts) ListByUser(_ context.Context, user domain.UserID) ([]domain.Account, error) {
+	var list []domain.Account
+	for _, a := range r.accounts {
+		if a.UserID == user {
+			list = append(list, a)
+		}
+	}
+	return list, nil
+}
 
 func (syncAccounts) Create(context.Context, domain.Account) (domain.Account, error) {
 	panic("not used")
 }
-func (syncAccounts) BindExternal(context.Context, domain.UserID, domain.AccountID, domain.BankConnectionID, string) (domain.Account, error) {
-	panic("not used")
-}
+
 func (syncAccounts) UpdateBalance(context.Context, domain.UserID, domain.AccountID, domain.BalanceSnapshot) error {
 	panic("not used")
 }
@@ -73,7 +100,7 @@ type syncRunner struct{ store *syncStore }
 
 func (r syncRunner) Within(_ context.Context, fn func(Repositories) error) error {
 	saved := *r.store
-	saved.accounts = make(map[string]domain.Account, len(r.store.accounts))
+	saved.accounts = make(map[domain.AccountID]domain.Account, len(r.store.accounts))
 	for k, v := range r.store.accounts {
 		saved.accounts[k] = v
 	}
@@ -133,7 +160,7 @@ func newSyncFixture(t *testing.T) (*Service, *syncStore, *syncClient) {
 	store := &syncStore{
 		conn: domain.BankConnection{ID: "conn-1", UserID: testUser, BankID: mockID, BankCode: mockbank,
 			Status: domain.ConnectionActive, Version: 1},
-		accounts: map[string]domain.Account{},
+		accounts: map[domain.AccountID]domain.Account{},
 	}
 	asOf := syncNow.Add(-time.Hour)
 	client := &syncClient{
@@ -151,6 +178,11 @@ func newSyncFixture(t *testing.T) (*Service, *syncStore, *syncClient) {
 	return svc, store, client
 }
 
+func imported(id domain.AccountID, number string) domain.Account {
+	return domain.Account{ID: id, UserID: testUser, BankID: mockID, Number: number, Name: "Из выписки",
+		Type: domain.AccountCurrent, Status: domain.AccountActive, Currency: "RUB"}
+}
+
 func TestSyncAccountsSavesAccountsAndBalances(t *testing.T) {
 	svc, store, _ := newSyncFixture(t)
 
@@ -161,7 +193,7 @@ func TestSyncAccountsSavesAccountsAndBalances(t *testing.T) {
 	if res.AccountsSynced != 2 || !res.SyncedAt.Equal(syncNow) {
 		t.Fatalf("result = %+v", res)
 	}
-	got := store.accounts["ext-1"]
+	got, _ := store.byExternal("ext-1")
 	if got.ConnectionID != "conn-1" || got.UserID != testUser || got.Balance == nil ||
 		!sameMoney(got.Balance.Value, rub(t, "1500.50")) || !got.Balance.AsOf.Equal(syncNow.Add(-time.Hour)) {
 		t.Fatalf("account = %+v", got)
@@ -177,18 +209,59 @@ func TestSyncAccountsRepeatDoesNotDuplicate(t *testing.T) {
 	if _, err := svc.SyncAccounts(ctx, testUser, "conn-1"); err != nil {
 		t.Fatal(err)
 	}
-	firstID := store.accounts["ext-1"].ID
+	first, _ := store.byExternal("ext-1")
 
 	client.balances["ext-1"] = domain.BalanceSnapshot{Value: rub(t, "900.00"), AsOf: syncNow}
 	if _, err := svc.SyncAccounts(ctx, testUser, "conn-1"); err != nil {
 		t.Fatal(err)
 	}
-	got := store.accounts["ext-1"]
-	if len(store.accounts) != 2 || got.ID != firstID {
-		t.Fatalf("accounts=%d id=%q, want 2 and %q", len(store.accounts), got.ID, firstID)
+	got, _ := store.byExternal("ext-1")
+	if len(store.accounts) != 2 || got.ID != first.ID {
+		t.Fatalf("accounts=%d id=%q, want 2 and %q", len(store.accounts), got.ID, first.ID)
 	}
 	if !sameMoney(got.Balance.Value, rub(t, "900.00")) {
 		t.Fatalf("balance = %+v, want 900.00 RUB", got.Balance.Value)
+	}
+}
+
+func TestSyncAccountsBindsImportedAccount(t *testing.T) {
+	tests := []struct {
+		name      string
+		existing  []domain.Account
+		wantBound domain.AccountID
+		wantTotal int
+	}{
+		{"single match is bound", []domain.Account{imported("imp-1", "40817810000000000001")}, "imp-1", 2},
+		{"ambiguous match creates new", []domain.Account{
+			imported("imp-1", "40817810000000000001"), imported("imp-2", "40817810000000000001"),
+		}, "", 4},
+		{"other number is not bound", []domain.Account{imported("imp-1", "40817810000000000099")}, "", 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc, store, _ := newSyncFixture(t)
+			for _, a := range tt.existing {
+				store.accounts[a.ID] = a
+			}
+
+			if _, err := svc.SyncAccounts(context.Background(), testUser, "conn-1"); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := store.byExternal("ext-1")
+			if len(store.accounts) != tt.wantTotal {
+				t.Fatalf("accounts = %d, want %d", len(store.accounts), tt.wantTotal)
+			}
+			if tt.wantBound != "" && (got.ID != tt.wantBound || got.ConnectionID != "conn-1") {
+				t.Fatalf("ext-1 = %+v, want bound to %s", got, tt.wantBound)
+			}
+			if tt.wantBound == "" {
+				for _, a := range tt.existing {
+					if store.accounts[a.ID].ExternalAccountID != "" {
+						t.Fatalf("imported account %s must stay unbound", a.ID)
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -210,15 +283,15 @@ func TestSyncAccountsKeepsDataOnFailure(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			svc, store, client := newSyncFixture(t)
-			old := domain.Account{ID: "old", ExternalAccountID: "ext-1", Name: "Старый"}
-			store.accounts["ext-1"] = old
+			old := domain.Account{ID: "old", UserID: testUser, BankID: mockID, ExternalAccountID: "ext-1", Name: "Старый"}
+			store.accounts["old"] = old
 			tt.setup(store, client)
 
 			_, err := svc.SyncAccounts(context.Background(), testUser, "conn-1")
 			if err == nil || (tt.want != nil && !errors.Is(err, tt.want)) {
 				t.Fatalf("err = %v, want %v", err, tt.want)
 			}
-			if len(store.accounts) != 1 || store.accounts["ext-1"] != old {
+			if len(store.accounts) != 1 || store.accounts["old"] != old {
 				t.Fatalf("accounts changed: %+v", store.accounts)
 			}
 			if store.conn.Version != 1 || store.conn.LastSyncedAt != nil {
