@@ -9,6 +9,7 @@ import (
 
 	"github.com/2inxs/openbanking-service/internal/domain"
 	"github.com/2inxs/openbanking-service/internal/domain/money"
+	"github.com/2inxs/openbanking-service/internal/usecase/transaction"
 )
 
 var syncNow = time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
@@ -18,6 +19,8 @@ type syncStore struct {
 	accounts     map[domain.AccountID]domain.Account
 	failUpsertOn string
 	conflict     bool
+	transactions map[string]transaction.Record
+	failCreateOn string
 }
 
 func (s *syncStore) Get(_ context.Context, user domain.UserID, id domain.BankConnectionID) (domain.BankConnection, error) {
@@ -91,6 +94,34 @@ func (syncAccounts) UpdateBalance(context.Context, domain.UserID, domain.Account
 	panic("not used")
 }
 
+type syncTransactions struct{ *syncStore }
+
+func txKey(account domain.AccountID, key string) string { return string(account) + "|" + key }
+
+func (r syncTransactions) Create(_ context.Context, _ domain.UserID, rec transaction.Record) (transaction.Record, error) {
+	if r.failCreateOn != "" && rec.Transaction.ExternalTransactionID == r.failCreateOn {
+		return transaction.Record{}, errors.New("db is down")
+	}
+	r.transactions[txKey(rec.Transaction.AccountID, rec.DeduplicationKey)] = rec
+	return rec, nil
+}
+
+func (r syncTransactions) GetByDeduplicationKey(_ context.Context, _ domain.UserID, account domain.AccountID, key string) (transaction.Record, error) {
+	rec, ok := r.transactions[txKey(account, key)]
+	if !ok {
+		return transaction.Record{}, transaction.ErrNotFound
+	}
+	return rec, nil
+}
+
+func (syncTransactions) GetByExternalID(context.Context, domain.UserID, domain.AccountID, string) (transaction.Record, error) {
+	panic("not used")
+}
+
+func (syncTransactions) List(context.Context, domain.UserID, transaction.Filter) (transaction.Page, error) {
+	panic("not used")
+}
+
 type syncRunner struct{ store *syncStore }
 
 func (r syncRunner) Within(_ context.Context, fn func(Repositories) error) error {
@@ -99,8 +130,13 @@ func (r syncRunner) Within(_ context.Context, fn func(Repositories) error) error
 	for k, v := range r.store.accounts {
 		saved.accounts[k] = v
 	}
-	if err := fn(Repositories{Accounts: syncAccounts{r.store}, Connections: r.store}); err != nil {
-		*r.store = saved // откат
+	saved.transactions = make(map[string]transaction.Record, len(r.store.transactions))
+	for k, v := range r.store.transactions {
+		saved.transactions[k] = v
+	}
+	repos := Repositories{Accounts: syncAccounts{r.store}, Connections: r.store, Transactions: syncTransactions{r.store}}
+	if err := fn(repos); err != nil {
+		*r.store = saved
 		return err
 	}
 	return nil
@@ -111,6 +147,9 @@ type syncClient struct {
 	balances     map[string]domain.BalanceSnapshot
 	balanceErr   error
 	accountCalls int
+	transactions map[string][]BankTransaction
+	txErr        error
+	from, to     time.Time
 }
 
 func (c *syncClient) Accounts(context.Context) ([]BankAccount, error) {
@@ -125,8 +164,12 @@ func (c *syncClient) Balance(_ context.Context, id string) (domain.BalanceSnapsh
 	return c.balances[id], nil
 }
 
-func (c *syncClient) Transactions(context.Context, string, time.Time, time.Time) ([]BankTransaction, error) {
-	panic("sync of accounts must not request transactions")
+func (c *syncClient) Transactions(_ context.Context, account string, from, to time.Time) ([]BankTransaction, error) {
+	c.from, c.to = from, to
+	if c.txErr != nil {
+		return nil, c.txErr
+	}
+	return c.transactions[account], nil
 }
 
 type seqIDs struct{ n int }
@@ -154,7 +197,8 @@ func newSyncFixture(t *testing.T) (*Service, *syncStore, *syncClient) {
 	store := &syncStore{
 		conn: domain.BankConnection{ID: "conn-1", UserID: testUser, BankID: mockID, BankCode: mockbank,
 			Status: domain.ConnectionActive, Version: 1},
-		accounts: map[domain.AccountID]domain.Account{},
+		accounts:     map[domain.AccountID]domain.Account{},
+		transactions: map[string]transaction.Record{},
 	}
 	asOf := syncNow.Add(-time.Hour)
 	client := &syncClient{
@@ -166,10 +210,20 @@ func newSyncFixture(t *testing.T) (*Service, *syncStore, *syncClient) {
 			"ext-1": {Value: rub(t, "1500.50"), AsOf: asOf},
 			"ext-2": {Value: rub(t, "-20.00"), AsOf: asOf},
 		},
+		transactions: map[string][]BankTransaction{
+			"ext-1": {bankTx(t, "tx-1", "-300.00"), bankTx(t, "tx-2", "-300.00")},
+		},
 	}
 	svc := NewService(fakeBanks{}, store, map[domain.BankCode]BankClient{mockbank: client}, &seqIDs{}).
 		WithSync(syncRunner{store}, func() time.Time { return syncNow })
 	return svc, store, client
+}
+
+func bankTx(t *testing.T, id, amount string) BankTransaction {
+	t.Helper()
+	booked := syncNow.Add(-2 * time.Hour)
+	return BankTransaction{ExternalID: id, Status: domain.TransactionBooked, RawStatus: "Booked",
+		Value: rub(t, amount), BookedAt: &booked, Description: "Кофе"}
 }
 
 func imported(id domain.AccountID, number string) domain.Account {
@@ -177,10 +231,10 @@ func imported(id domain.AccountID, number string) domain.Account {
 		Type: domain.AccountCurrent, Status: domain.AccountActive, Currency: "RUB"}
 }
 
-func TestSyncAccountsSavesAccountsAndBalances(t *testing.T) {
+func TestSyncConnectionSavesAccountsAndBalances(t *testing.T) {
 	svc, store, _ := newSyncFixture(t)
 
-	res, err := svc.SyncAccounts(context.Background(), testUser, "conn-1")
+	res, err := svc.SyncConnection(context.Background(), testUser, "conn-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,16 +251,16 @@ func TestSyncAccountsSavesAccountsAndBalances(t *testing.T) {
 	}
 }
 
-func TestSyncAccountsRepeatDoesNotDuplicate(t *testing.T) {
+func TestSyncConnectionRepeatDoesNotDuplicate(t *testing.T) {
 	svc, store, client := newSyncFixture(t)
 	ctx := context.Background()
-	if _, err := svc.SyncAccounts(ctx, testUser, "conn-1"); err != nil {
+	if _, err := svc.SyncConnection(ctx, testUser, "conn-1"); err != nil {
 		t.Fatal(err)
 	}
 	first, _ := store.byExternal("ext-1")
 
 	client.balances["ext-1"] = domain.BalanceSnapshot{Value: rub(t, "900.00"), AsOf: syncNow}
-	if _, err := svc.SyncAccounts(ctx, testUser, "conn-1"); err != nil {
+	if _, err := svc.SyncConnection(ctx, testUser, "conn-1"); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := store.byExternal("ext-1")
@@ -218,7 +272,69 @@ func TestSyncAccountsRepeatDoesNotDuplicate(t *testing.T) {
 	}
 }
 
-func TestSyncAccountsBindsImportedAccount(t *testing.T) {
+func TestSyncConnectionImportsTransactionsOnce(t *testing.T) {
+	svc, store, client := newSyncFixture(t)
+	ctx := context.Background()
+
+	res, err := svc.SyncConnection(ctx, testUser, "conn-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.TransactionsImported != 2 || res.TransactionsSkipped != 0 || len(store.transactions) != 2 {
+		t.Fatalf("first sync: %+v, stored %d", res, len(store.transactions))
+	}
+	acc, _ := store.byExternal("ext-1")
+	for _, rec := range store.transactions {
+		tx := rec.Transaction
+		if tx.AccountID != acc.ID || tx.Source != domain.SourceOpenBanking || !rec.OccurredAt.Equal(*tx.BookedAt) {
+			t.Fatalf("record = %+v", rec)
+		}
+	}
+
+	client.transactions["ext-1"] = append(client.transactions["ext-1"], bankTx(t, "tx-3", "1000.00"))
+	res, err = svc.SyncConnection(ctx, testUser, "conn-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.TransactionsImported != 1 || res.TransactionsSkipped != 2 || len(store.transactions) != 3 {
+		t.Fatalf("repeat sync: %+v, stored %d", res, len(store.transactions))
+	}
+}
+
+func TestSyncConnectionTransactionsWindow(t *testing.T) {
+	svc, store, client := newSyncFixture(t)
+
+	if _, err := svc.SyncConnection(context.Background(), testUser, "conn-1"); err != nil {
+		t.Fatal(err)
+	}
+	if !client.from.Equal(syncNow.Add(-firstSyncWindow)) || !client.to.Equal(syncNow) {
+		t.Fatalf("first window = [%v, %v)", client.from, client.to)
+	}
+
+	last := syncNow.Add(-24 * time.Hour)
+	store.conn.LastSyncedAt = &last
+	if _, err := svc.SyncConnection(context.Background(), testUser, "conn-1"); err != nil {
+		t.Fatal(err)
+	}
+	if !client.from.Equal(last.Add(-transactionsLookback)) {
+		t.Fatalf("repeat window from = %v, want %v", client.from, last.Add(-transactionsLookback))
+	}
+}
+
+func TestSyncConnectionSkipsTransactionWithoutExternalID(t *testing.T) {
+	svc, store, client := newSyncFixture(t)
+	client.transactions["ext-1"] = []BankTransaction{bankTx(t, "", "-50.00")}
+
+	res, err := svc.SyncConnection(context.Background(), testUser, "conn-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.TransactionsImported != 0 || res.TransactionsSkipped != 1 || len(store.transactions) != 0 {
+		t.Fatalf("result = %+v, stored %d", res, len(store.transactions))
+	}
+}
+
+func TestSyncConnectionBindsImportedAccount(t *testing.T) {
 	tests := []struct {
 		name      string
 		existing  []domain.Account
@@ -238,7 +354,7 @@ func TestSyncAccountsBindsImportedAccount(t *testing.T) {
 				store.accounts[a.ID] = a
 			}
 
-			if _, err := svc.SyncAccounts(context.Background(), testUser, "conn-1"); err != nil {
+			if _, err := svc.SyncConnection(context.Background(), testUser, "conn-1"); err != nil {
 				t.Fatal(err)
 			}
 			got, _ := store.byExternal("ext-1")
@@ -259,20 +375,30 @@ func TestSyncAccountsBindsImportedAccount(t *testing.T) {
 	}
 }
 
-func TestSyncAccountsKeepsDataOnFailure(t *testing.T) {
+func TestSyncConnectionKeepsDataOnFailure(t *testing.T) {
 	tests := []struct {
-		name  string
-		setup func(*syncStore, *syncClient)
-		want  error
+		name     string
+		setup    func(*syncStore, *syncClient)
+		want     error
+		wantCode string
 	}{
-		{"bank unavailable", func(_ *syncStore, c *syncClient) { c.balanceErr = ErrBankUnavailable }, ErrBankUnavailable},
+		{"bank unavailable", func(_ *syncStore, c *syncClient) { c.balanceErr = ErrBankUnavailable },
+			ErrBankUnavailable, SyncErrorBankUnavailable},
+		{"bank rejected token", func(_ *syncStore, c *syncClient) { c.balanceErr = ErrBankUnauthorized },
+			ErrBankUnauthorized, SyncErrorBankUnauthorized},
 		{"balance in other currency", func(_ *syncStore, c *syncClient) {
 			b := c.balances["ext-2"]
 			b.Value.Currency = "USD"
 			c.balances["ext-2"] = b
-		}, ErrBankInvalidData},
-		{"save fails", func(s *syncStore, _ *syncClient) { s.failUpsertOn = "ext-1" }, nil},
-		{"concurrent sync", func(s *syncStore, _ *syncClient) { s.conflict = true }, ErrSyncInProgress},
+		}, ErrBankInvalidData, SyncErrorBankInvalidData},
+		{"save fails", func(s *syncStore, _ *syncClient) { s.failUpsertOn = "ext-1" }, nil, SyncErrorFailed},
+		{"transactions unavailable", func(_ *syncStore, c *syncClient) { c.txErr = ErrBankUnavailable },
+			ErrBankUnavailable, SyncErrorBankUnavailable},
+		{"transaction in other currency", func(_ *syncStore, c *syncClient) {
+			c.transactions["ext-1"][0].Value.Currency = "USD"
+		}, ErrBankInvalidData, SyncErrorBankInvalidData},
+		{"second transaction fails", func(s *syncStore, _ *syncClient) { s.failCreateOn = "tx-2" }, nil, SyncErrorFailed},
+		{"concurrent sync", func(s *syncStore, _ *syncClient) { s.conflict = true }, ErrSyncInProgress, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -281,38 +407,65 @@ func TestSyncAccountsKeepsDataOnFailure(t *testing.T) {
 			store.accounts["old"] = old
 			tt.setup(store, client)
 
-			_, err := svc.SyncAccounts(context.Background(), testUser, "conn-1")
+			_, err := svc.SyncConnection(context.Background(), testUser, "conn-1")
 			if err == nil || (tt.want != nil && !errors.Is(err, tt.want)) {
 				t.Fatalf("err = %v, want %v", err, tt.want)
 			}
-			if len(store.accounts) != 1 || store.accounts["old"] != old {
-				t.Fatalf("accounts changed: %+v", store.accounts)
+			if len(store.accounts) != 1 || store.accounts["old"] != old || len(store.transactions) != 0 {
+				t.Fatalf("data changed: accounts=%+v transactions=%d", store.accounts, len(store.transactions))
 			}
-			if store.conn.Version != 1 || store.conn.LastSyncedAt != nil {
-				t.Fatalf("connection changed: %+v", store.conn)
+			if store.conn.LastSyncedAt != nil {
+				t.Fatalf("last_synced_at changed: %v", store.conn.LastSyncedAt)
 			}
+			assertSyncFailureMark(t, store.conn, tt.wantCode)
 		})
 	}
 }
 
-func TestSyncAccountsRollsBackWhenLaterAccountFails(t *testing.T) {
+func assertSyncFailureMark(t *testing.T, conn domain.BankConnection, wantCode string) {
+	t.Helper()
+	if wantCode == "" {
+		if conn.Version != 1 || conn.Status != domain.ConnectionActive {
+			t.Fatalf("connection changed: %+v", conn)
+		}
+		return
+	}
+	if conn.Status != domain.ConnectionError || conn.LastSyncError != wantCode || conn.Version != 2 {
+		t.Fatalf("connection = %+v, want error %q", conn, wantCode)
+	}
+}
+
+func TestSyncConnectionRollsBackWhenLaterAccountFails(t *testing.T) {
 	svc, store, _ := newSyncFixture(t)
 	imp := imported("imp-1", "40817810000000000001")
 	store.accounts[imp.ID] = imp
 	store.failUpsertOn = "ext-2"
 
-	if _, err := svc.SyncAccounts(context.Background(), testUser, "conn-1"); err == nil {
+	if _, err := svc.SyncConnection(context.Background(), testUser, "conn-1"); err == nil {
 		t.Fatal("want error from second account")
 	}
 	if len(store.accounts) != 1 || store.accounts["imp-1"] != imp {
 		t.Fatalf("accounts changed: %+v", store.accounts)
 	}
-	if store.conn.Version != 1 || store.conn.LastSyncedAt != nil {
-		t.Fatalf("connection changed: %+v", store.conn)
+	if store.conn.LastSyncedAt != nil {
+		t.Fatalf("last_synced_at changed: %v", store.conn.LastSyncedAt)
+	}
+	assertSyncFailureMark(t, store.conn, SyncErrorFailed)
+}
+
+func TestSyncConnectionClearsPreviousError(t *testing.T) {
+	svc, store, _ := newSyncFixture(t)
+	store.conn.Status, store.conn.LastSyncError = domain.ConnectionError, SyncErrorBankUnavailable
+
+	if _, err := svc.SyncConnection(context.Background(), testUser, "conn-1"); err != nil {
+		t.Fatal(err)
+	}
+	if store.conn.Status != domain.ConnectionActive || store.conn.LastSyncError != "" {
+		t.Fatalf("connection = %+v", store.conn)
 	}
 }
 
-func TestSyncAccountsRejectsConnection(t *testing.T) {
+func TestSyncConnectionRejectsConnection(t *testing.T) {
 	tests := []struct {
 		name   string
 		user   domain.UserID
@@ -328,11 +481,14 @@ func TestSyncAccountsRejectsConnection(t *testing.T) {
 			svc, store, client := newSyncFixture(t)
 			store.conn.Status = tt.status
 
-			if _, err := svc.SyncAccounts(context.Background(), tt.user, "conn-1"); !errors.Is(err, tt.want) {
+			if _, err := svc.SyncConnection(context.Background(), tt.user, "conn-1"); !errors.Is(err, tt.want) {
 				t.Fatalf("err = %v, want %v", err, tt.want)
 			}
 			if client.accountCalls != 0 {
 				t.Fatalf("bank must not be called, calls = %d", client.accountCalls)
+			}
+			if store.conn.Version != 1 || store.conn.Status != tt.status {
+				t.Fatalf("connection changed: %+v", store.conn)
 			}
 		})
 	}

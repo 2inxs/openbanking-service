@@ -8,11 +8,22 @@ import (
 	"time"
 
 	"github.com/2inxs/openbanking-service/internal/domain"
+	"github.com/2inxs/openbanking-service/internal/usecase/transaction"
+)
+
+const (
+	firstSyncWindow           = 366 * 24 * time.Hour
+	transactionsLookback      = 7 * 24 * time.Hour
+	SyncErrorBankUnauthorized = "bank_unauthorized"
+	SyncErrorBankUnavailable  = "bank_unavailable"
+	SyncErrorBankInvalidData  = "bank_invalid_data"
+	SyncErrorFailed           = "sync_failed"
 )
 
 type fetchedAccount struct {
-	account BankAccount
-	balance domain.BalanceSnapshot
+	account      BankAccount
+	balance      domain.BalanceSnapshot
+	transactions []BankTransaction
 }
 
 // prepareSync проверяет, что подключение можно синхронизировать, и выбирает клиента банка
@@ -34,9 +45,9 @@ func (s *Service) prepareSync(ctx context.Context, user domain.UserID, id domain
 	return conn, client, nil
 }
 
-// fetchAccounts получает счета и остатки из банка. Вызывается до открытия транзакции:
-// если не получен хотя бы один остаток, синхронизация не выполняется целиком
-func fetchAccounts(ctx context.Context, client BankClient) ([]fetchedAccount, error) {
+// fetchAccounts получает счета, остатки и операции из банка. Вызывается до открытия транзакции:
+// если не получен хотя бы один ответ, синхронизация не выполняется целиком
+func fetchAccounts(ctx context.Context, client BankClient, from, to time.Time) ([]fetchedAccount, error) {
 	accounts, err := client.Accounts(ctx)
 	if err != nil {
 		return nil, err
@@ -55,7 +66,20 @@ func fetchAccounts(ctx context.Context, client BankClient) ([]fetchedAccount, er
 		if balance.Value.Currency != acc.Currency {
 			return nil, fmt.Errorf("%w: balance currency does not match account", ErrBankInvalidData)
 		}
-		result = append(result, fetchedAccount{account: acc, balance: balance})
+		txs, err := client.Transactions(ctx, acc.ExternalID, from, to)
+		if err != nil {
+			return nil, err
+		}
+		for _, tx := range txs {
+			if tx.Value.Currency != acc.Currency {
+				return nil, fmt.Errorf("%w: transaction currency does not match account", ErrBankInvalidData)
+			}
+		}
+		result = append(result, fetchedAccount{
+			account:      acc,
+			balance:      balance,
+			transactions: txs,
+		})
 	}
 	return result, nil
 }
@@ -100,31 +124,71 @@ func toAccount(conn domain.BankConnection, f fetchedAccount, id domain.AccountID
 	}
 }
 
-type AccountsSyncResult struct {
-	ConnectionID   domain.BankConnectionID
-	AccountsSynced int
-	SyncedAt       time.Time
+func toTransactionRecord(accountID domain.AccountID, id domain.TransactionID, tx BankTransaction, key string) transaction.Record {
+	return transaction.Record{
+		Transaction: domain.Transaction{
+			ID:                    id,
+			AccountID:             accountID,
+			ExternalTransactionID: tx.ExternalID,
+			Source:                domain.SourceOpenBanking,
+			Status:                tx.Status,
+			Value:                 tx.Value,
+			BookedAt:              tx.BookedAt,
+			ValueAt:               tx.ValueAt,
+			Description:           tx.Description,
+			MerchantName:          tx.MerchantName,
+			MCC:                   tx.MCC,
+		},
+		OccurredAt:       occurredAt(tx),
+		DeduplicationKey: key,
+		RawBankStatus:    tx.RawStatus,
+	}
 }
 
-func (s *Service) SyncAccounts(ctx context.Context, user domain.UserID, id domain.BankConnectionID) (AccountsSyncResult, error) {
+// occurredAt момент операции для сортировки и фильтра по периоду:
+// дата проведения, а для ожидающей операции без неё дата валютирования
+func occurredAt(tx BankTransaction) time.Time {
+	if tx.BookedAt != nil {
+		return tx.BookedAt.UTC()
+	}
+	return tx.ValueAt.UTC()
+}
+
+type SyncResult struct {
+	ConnectionID         domain.BankConnectionID
+	AccountsSynced       int
+	TransactionsImported int
+	TransactionsSkipped  int
+	SyncedAt             time.Time
+}
+
+func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id domain.BankConnectionID) (SyncResult, error) {
 	conn, client, err := s.prepareSync(ctx, user, id)
 	if err != nil {
-		return AccountsSyncResult{}, err
+		return SyncResult{}, err
 	}
-	fetched, err := fetchAccounts(ctx, client)
+	now := s.now().UTC()
+	to := now
+	from := now.Add(-firstSyncWindow)
+	if conn.LastSyncedAt != nil {
+		from = conn.LastSyncedAt.Add(-transactionsLookback)
+	}
+	fetched, err := fetchAccounts(ctx, client, from, to)
 	if err != nil {
-		return AccountsSyncResult{}, err
+		s.markSyncFailed(ctx, user, conn.ID, err)
+		return SyncResult{}, err
 	}
 	accounts := make([]domain.Account, 0, len(fetched))
 	for _, f := range fetched {
 		accountID, err := s.ids.NewID()
 		if err != nil {
-			return AccountsSyncResult{}, err
+			return SyncResult{}, err
 		}
 		accounts = append(accounts, toAccount(conn, f, domain.AccountID(accountID)))
 	}
-	now := s.now().UTC()
+	var imported, skipped int
 	err = s.runner.Within(ctx, func(repos Repositories) error {
+		imported, skipped = 0, 0
 		if _, err := repos.Connections.UpdateSyncState(ctx, user, conn.ID, conn.Version,
 			ConnectionSyncState{Status: domain.ConnectionActive, LastSyncedAt: &now}); err != nil {
 			if errors.Is(err, ErrConnectionConflict) {
@@ -150,16 +214,55 @@ func (s *Service) SyncAccounts(ctx context.Context, user domain.UserID, id domai
 						"connection_id", conn.ID)
 				}
 			}
-			if _, err := repos.Accounts.UpsertExternal(ctx, a); err != nil {
+			saved, err := repos.Accounts.UpsertExternal(ctx, a)
+			if err != nil {
 				return err
+			}
+			for _, tx := range fetched[i].transactions {
+				key, _, err := TransactionDeduplicationKey(saved.ID, tx)
+				if errors.Is(err, domain.ErrInsufficientDeduplicationData) {
+					skipped++
+					continue
+				}
+				if err != nil {
+					return err
+				}
+
+				_, err = repos.Transactions.GetByDeduplicationKey(ctx, user, saved.ID, key)
+				if err == nil {
+					skipped++
+					continue
+				}
+				if !errors.Is(err, transaction.ErrNotFound) {
+					return err
+				}
+
+				txID, err := s.ids.NewID()
+				if err != nil {
+					return err
+				}
+				if _, err := repos.Transactions.Create(ctx, user,
+					toTransactionRecord(saved.ID, domain.TransactionID(txID), tx, key)); err != nil {
+					return err
+				}
+				imported++
 			}
 		}
 		return nil
 	})
 	if err != nil {
-		return AccountsSyncResult{}, fmt.Errorf("sync accounts for connection %s: %w", conn.ID, err)
+		if !errors.Is(err, ErrSyncInProgress) {
+			s.markSyncFailed(ctx, user, conn.ID, err)
+		}
+		return SyncResult{}, fmt.Errorf("sync accounts for connection %s: %w", conn.ID, err)
 	}
-	return AccountsSyncResult{ConnectionID: conn.ID, AccountsSynced: len(accounts), SyncedAt: now}, nil
+	return SyncResult{
+		ConnectionID:         conn.ID,
+		AccountsSynced:       len(accounts),
+		TransactionsImported: imported,
+		TransactionsSkipped:  skipped,
+		SyncedAt:             now,
+	}, nil
 }
 
 // isKnownExternal сообщает, есть ли уже счёт с этим внешним ID банка
@@ -180,5 +283,41 @@ func markBound(existing []domain.Account, id domain.AccountID, conn domain.BankC
 			existing[j].ExternalAccountID = external
 			return
 		}
+	}
+}
+
+// syncErrorCode возвращает безопасный код для last_sync_error: без текста ответа банка и реквизитов
+func syncErrorCode(err error) string {
+	switch {
+	case errors.Is(err, ErrBankUnauthorized):
+		return SyncErrorBankUnauthorized
+	case errors.Is(err, ErrBankUnavailable):
+		return SyncErrorBankUnavailable
+	case errors.Is(err, ErrBankInvalidData):
+		return SyncErrorBankInvalidData
+	default:
+		return SyncErrorFailed
+	}
+}
+
+// markSyncFailed помечает подключение как error после неудачной синхронизации
+// Время последней успешной синхронизации сохраняется.
+// Ошибка самой пометки только пишется в лог и не заменяет исходную ошибку
+func (s *Service) markSyncFailed(ctx context.Context, user domain.UserID, id domain.BankConnectionID, reason error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	code := syncErrorCode(reason)
+
+	conn, err := s.connections.Get(ctx, user, id)
+	if err != nil {
+		slog.WarnContext(ctx, "mark sync failed: get connection", "connection_id", id, "sync_error", code, "err", err)
+		return
+	}
+	if _, err := s.connections.UpdateSyncState(ctx, user, id, conn.Version, ConnectionSyncState{
+		Status:        domain.ConnectionError,
+		LastSyncedAt:  nil,
+		LastSyncError: code,
+	}); err != nil {
+		slog.WarnContext(ctx, "mark sync failed: update state", "connection_id", id, "sync_error", code, "err", err)
 	}
 }
