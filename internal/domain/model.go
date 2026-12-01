@@ -88,12 +88,14 @@ type Account struct {
 	ID                AccountID
 	UserID            UserID
 	BankID            BankID
+	BankCode          BankCode
 	ConnectionID      BankConnectionID // Может отсутствовать у счёта из выписки.
 	ExternalAccountID string
 	Number            string
 	Name              string
 	Type              AccountTypeID
 	Status            AccountStatusID
+	IsArchived        bool
 	Currency          money.Currency
 	Balance           *BalanceSnapshot // nil — остаток неизвестен, а не равен нулю.
 }

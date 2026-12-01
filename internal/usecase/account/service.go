@@ -14,7 +14,7 @@ import (
 
 var (
 	ErrAccountNotFound = domain.ErrAccountNotFound
-	ErrInvalidInput    = domain.ErrInvalidModel
+	ErrInvalidInput    = errors.New("account: invalid input")
 )
 
 const maxStrictIDLen = 128
@@ -31,12 +31,14 @@ type AccountSummary struct {
 	ID                domain.AccountID
 	UserID            domain.UserID
 	BankID            domain.BankID
+	BankCode          domain.BankCode
 	ConnectionID      domain.BankConnectionID
 	ExternalAccountID string
 	Number            string
 	Name              string
 	Type              domain.AccountTypeID
 	Status            domain.AccountStatusID
+	IsArchived        bool
 	Currency          money.Currency
 	Balance           *AccountBalance // nil — остаток неизвестен
 }
@@ -69,12 +71,14 @@ func validateAndMapAccount(a domain.Account) (AccountSummary, error) {
 		ID:                a.ID,
 		UserID:            a.UserID,
 		BankID:            a.BankID,
+		BankCode:          a.BankCode,
 		ConnectionID:      a.ConnectionID,
 		ExternalAccountID: a.ExternalAccountID,
 		Number:            a.Number,
 		Name:              a.Name,
 		Type:              a.Type,
 		Status:            a.Status,
+		IsArchived:        a.IsArchived,
 		Currency:          a.Currency,
 	}
 	if a.Balance != nil {
@@ -97,7 +101,7 @@ func validateAndMapAccount(a domain.Account) (AccountSummary, error) {
 // ListAccounts возвращает все счета указанного пользователя с валютой и последним известным остатком.
 func (s *Service) ListAccounts(ctx context.Context, userID domain.UserID) ([]AccountSummary, error) {
 	if s == nil || s.repo == nil {
-		return nil, ErrInvalidInput
+		return nil, errors.New("account: service is not initialized")
 	}
 	if err := validateStrictID(string(userID)); err != nil {
 		return nil, err
@@ -133,7 +137,7 @@ func (s *Service) ListAccounts(ctx context.Context, userID domain.UserID) ([]Acc
 // если счёт не существует или принадлежит другому пользователю.
 func (s *Service) GetAccount(ctx context.Context, userID domain.UserID, accountID domain.AccountID) (AccountSummary, error) {
 	if s == nil || s.repo == nil {
-		return AccountSummary{}, ErrInvalidInput
+		return AccountSummary{}, errors.New("account: service is not initialized")
 	}
 	if err := validateStrictID(string(userID)); err != nil {
 		return AccountSummary{}, err

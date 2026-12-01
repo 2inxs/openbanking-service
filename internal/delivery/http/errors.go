@@ -5,6 +5,12 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/2inxs/openbanking-service/internal/usecase/analytics"
+
+	"github.com/2inxs/openbanking-service/internal/usecase/account"
+	"github.com/2inxs/openbanking-service/internal/usecase/transaction"
+
+	"github.com/2inxs/openbanking-service/internal/domain"
 	"github.com/2inxs/openbanking-service/internal/usecase/banksync"
 	"github.com/2inxs/openbanking-service/internal/usecase/currency"
 )
@@ -33,6 +39,11 @@ func resolveError(err error) apiError {
 		return apiError{http.StatusConflict, "connection.sync_in_progress", "Синхронизация уже выполняется, повторите позже"}
 	case errors.Is(err, banksync.ErrConnectionNotSyncable):
 		return apiError{http.StatusConflict, "connection.not_syncable", "Подключение недоступно для синхронизации, подключите банк заново"}
+
+	case errors.Is(err, domain.ErrAccountNotFound):
+		return apiError{http.StatusNotFound, "account.not_found", "Счёт не найден"}
+	case errors.Is(err, account.ErrInvalidInput), errors.Is(err, transaction.ErrInvalidInput), errors.Is(err, analytics.ErrInvalidInput):
+		return apiError{http.StatusBadRequest, "validation.invalid_input", "Некорректные параметры запроса"}
 	default:
 		return apiError{http.StatusInternalServerError, "internal.error", "Внутренняя ошибка сервера"}
 	}

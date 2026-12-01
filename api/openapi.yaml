@@ -97,6 +97,7 @@ paths:
       parameters:
         - name: account_id
           in: query
+          required: true
           schema:
             type: string
         - name: from
@@ -517,7 +518,7 @@ components:
 
     AnalyticsSummary:
       type: object
-      required: [currency, total_balance, total_income, total_expense, net_flow, accounts_included, accounts_without_balance]
+      required: [currency, total_balance, total_income, total_expense, net_flow, accounts_included, accounts_without_balance, account_balances, rate_dates]
       properties:
         currency:
           type: string
@@ -540,6 +541,39 @@ components:
         accounts_without_balance:
           type: integer
           example: 0
+        account_balances:
+          type: array
+          items:
+            $ref: "#/components/schemas/AccountBalanceDetail"
+        rate_dates:
+          type: array
+          items:
+            type: string
+            format: date
+
+    AccountBalanceDetail:
+      type: object
+      required: [account_id, original_balance, currency, converted_amount, balance_as_of, rate_date]
+      properties:
+        account_id:
+          type: string
+        original_balance:
+          type: string
+          example: "1000.0000"
+        currency:
+          type: string
+          example: "USD"
+        converted_amount:
+          type: string
+          example: "91456.7000"
+        balance_as_of:
+          type: string
+          format: date-time
+        rate_date:
+          type: string
+          format: date
+          example: "2026-11-20"
+
 
     ErrorResponse:
       type: object

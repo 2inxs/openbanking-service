@@ -219,10 +219,10 @@ func TestAccountServiceReconciliationAndSecurityBoundaries(t *testing.T) {
 	}
 	svc := account.NewService(badRepo)
 
-	if _, err := svc.GetAccount(ctx, "user-1", "acc-mismatch"); !errors.Is(err, account.ErrInvalidInput) {
+	if _, err := svc.GetAccount(ctx, "user-1", "acc-mismatch"); !errors.Is(err, domain.ErrInvalidModel) {
 		t.Fatalf("expected ErrInvalidInput on balance currency mismatch, got %v", err)
 	}
-	if _, err := svc.ListAccounts(ctx, "user-1"); !errors.Is(err, account.ErrInvalidInput) {
+	if _, err := svc.ListAccounts(ctx, "user-1"); !errors.Is(err, domain.ErrInvalidModel) {
 		t.Fatalf("expected ErrInvalidInput in ListAccounts, got %v", err)
 	}
 

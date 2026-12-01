@@ -10,6 +10,12 @@ import (
 	"github.com/2inxs/openbanking-service/internal/domain/money"
 )
 
+// RateCalendarDate нормализует момент времени в календарную дату ЦБ РФ (Europe/Moscow, полночь UTC).
+func RateCalendarDate(t time.Time) time.Time {
+	inMSK := t.In(moscowLoc)
+	return time.Date(inMSK.Year(), inMSK.Month(), inMSK.Day(), 0, 0, 0, 0, time.UTC)
+}
+
 type ConvertRequest struct {
 	Amount money.Money
 	To     money.Currency
@@ -18,14 +24,14 @@ type ConvertRequest struct {
 }
 
 type ConvertResult struct {
-	Source            money.Money `json:"source"`
-	Target            money.Money `json:"target"`
-	EffectiveRate     string      `json:"effective_rate"`
-	RateDate          time.Time   `json:"rate_date"`
-	FromRateDate      time.Time   `json:"from_rate_date"`
-	ToRateDate        time.Time   `json:"to_rate_date"`
-	ZeroAfterRounding bool        `json:"zero_after_rounding,omitempty"`
-	ExactRate         *big.Rat    `json:"-"`
+	Source            money.Money
+	Target            money.Money
+	EffectiveRate     string
+	RateDate          time.Time
+	FromRateDate      time.Time
+	ToRateDate        time.Time
+	ZeroAfterRounding bool
+	ExactRate         *big.Rat
 }
 
 func (s *Service) Convert(ctx context.Context, req ConvertRequest) (ConvertResult, error) {
