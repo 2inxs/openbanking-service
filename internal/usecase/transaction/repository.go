@@ -26,6 +26,7 @@ type Cursor struct {
 type Filter struct {
 	AccountID domain.AccountID
 	From, To  *time.Time // Inclusive from, exclusive to; filters use occurred_at.
+	Status    *domain.TransactionStatusID
 	After     *Cursor
 	Limit     int
 }

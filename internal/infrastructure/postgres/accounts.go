@@ -23,8 +23,9 @@ var (
 func NewAccountRepository(db DBTX) *AccountRepository { return &AccountRepository{db: db} }
 
 const accountColumns = `id::text, user_id::text, bank_id::text,
+ (SELECT code FROM banks WHERE banks.id = accounts.bank_id),
  COALESCE(bank_connection_id::text,''), COALESCE(external_account_id,''),
- COALESCE(account_number,''), name, type, status, currency_code,
+ COALESCE(account_number,''), name, type, status, is_archived, currency_code,
  reported_balance::text, balance_as_of`
 
 var accountTypes = map[domain.AccountTypeID]string{
@@ -41,8 +42,8 @@ func scanAccount(row pgx.Row) (domain.Account, error) {
 	var typ, status string
 	var balance *string
 	var asOf *time.Time
-	if err := row.Scan(&a.ID, &a.UserID, &a.BankID, &a.ConnectionID, &a.ExternalAccountID,
-		&a.Number, &a.Name, &typ, &status, &a.Currency, &balance, &asOf); err != nil {
+	if err := row.Scan(&a.ID, &a.UserID, &a.BankID, &a.BankCode, &a.ConnectionID, &a.ExternalAccountID,
+		&a.Number, &a.Name, &typ, &status, &a.IsArchived, &a.Currency, &balance, &asOf); err != nil {
 		return a, repositoryError(err, domain.ErrAccountNotFound, domain.ErrAccountConflict)
 	}
 	for id, text := range accountTypes {
@@ -109,12 +110,12 @@ func accountArgs(a domain.Account) []any {
 		asOf = a.Balance.AsOf
 	}
 	return []any{string(a.ID), string(a.UserID), string(a.BankID), string(a.ConnectionID),
-		a.ExternalAccountID, a.Number, a.Name, accountTypes[a.Type], accountStatuses[a.Status], string(a.Currency), balance, asOf}
+		a.ExternalAccountID, a.Number, a.Name, accountTypes[a.Type], accountStatuses[a.Status], a.IsArchived, string(a.Currency), balance, asOf}
 }
 
 const insertAccount = `INSERT INTO accounts
- (id,user_id,bank_id,bank_connection_id,external_account_id,account_number,name,type,status,currency_code,reported_balance,balance_as_of)
- VALUES ($1,$2,$3,NULLIF($4,'')::uuid,NULLIF($5,''),NULLIF($6,''),$7,$8,$9,$10,$11::numeric,$12)`
+ (id,user_id,bank_id,bank_connection_id,external_account_id,account_number,name,type,status,is_archived,currency_code,reported_balance,balance_as_of)
+ VALUES ($1,$2,$3,NULLIF($4,'')::uuid,NULLIF($5,''),NULLIF($6,''),$7,$8,$9,$10,$11,$12::numeric,$13)`
 
 func (r *AccountRepository) Create(ctx context.Context, a domain.Account) (domain.Account, error) {
 	if err := validateAccount(a); err != nil {

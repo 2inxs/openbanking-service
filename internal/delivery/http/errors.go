@@ -5,6 +5,10 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/2inxs/openbanking-service/internal/usecase/account"
+	"github.com/2inxs/openbanking-service/internal/usecase/transaction"
+
+	"github.com/2inxs/openbanking-service/internal/domain"
 	"github.com/2inxs/openbanking-service/internal/usecase/banksync"
 	"github.com/2inxs/openbanking-service/internal/usecase/currency"
 )
@@ -30,6 +34,10 @@ func resolveError(err error) apiError {
 		errors.Is(err, banksync.ErrBankInvalidData):
 		return apiError{http.StatusBadGateway, "bank.unavailable", "Банк временно недоступен"}
 
+	case errors.Is(err, domain.ErrAccountNotFound):
+		return apiError{http.StatusNotFound, "account.not_found", "Счёт не найден"}
+	case errors.Is(err, account.ErrInvalidInput), errors.Is(err, transaction.ErrInvalidInput):
+		return apiError{http.StatusBadRequest, "validation.invalid_input", "Некорректные параметры запроса"}
 	default:
 		return apiError{http.StatusInternalServerError, "internal.error", "Внутренняя ошибка сервера"}
 	}
