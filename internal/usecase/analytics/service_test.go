@@ -369,3 +369,59 @@ func TestAnalyticsSummary_MoscowMidnightCacheBoundary(t *testing.T) {
 		t.Fatalf("TotalIncome: got %s, want 19000.0000 (9000 + 10000)", res.TotalIncome.String())
 	}
 }
+
+func TestAnalyticsSummary_ExcludesArchivedUnlessExplicitlyRequested(t *testing.T) {
+	ctx := context.Background()
+	u := domain.UserID("user-arch")
+	activeID := domain.AccountID("acc-active")
+	archID := domain.AccountID("acc-archived")
+	asOf := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+
+	accReader := &stubAccounts{
+		items: []domain.Account{
+			{
+				ID:       activeID,
+				UserID:   u,
+				BankID:   "bank-1",
+				Number:   "40817810000000000001",
+				Name:     "Активный",
+				Type:     domain.AccountCurrent,
+				Status:   domain.AccountActive,
+				Currency: money.RUB,
+				Balance:  &domain.BalanceSnapshot{Value: money.Money{Amount: mustAmt(t, "1000.00"), Currency: money.RUB}, AsOf: asOf},
+			},
+			{
+				ID:         archID,
+				UserID:     u,
+				BankID:     "bank-1",
+				Number:     "40817810000000000002",
+				Name:       "Архивный",
+				Type:       domain.AccountSavings,
+				Status:     domain.AccountActive,
+				IsArchived: true,
+				Currency:   money.RUB,
+				Balance:    &domain.BalanceSnapshot{Value: money.Money{Amount: mustAmt(t, "5000.00"), Currency: money.RUB}, AsOf: asOf},
+			},
+		},
+	}
+
+	svc := analytics.NewService(accReader, &stubTxReader{}, currency.NewService(nil, &stubRateRepo{}))
+	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+
+	resDefault, err := svc.Summary(ctx, analytics.SummaryQuery{UserID: u, Currency: money.RUB, From: from, To: to})
+	if err != nil {
+		t.Fatalf("default Summary failed: %v", err)
+	}
+	if resDefault.AccountsIncluded != 1 || resDefault.TotalBalance.String() != "1000.0000" {
+		t.Fatalf("expected only active account (1000.0000), got count=%d balance=%s", resDefault.AccountsIncluded, resDefault.TotalBalance.String())
+	}
+
+	resExplicit, err := svc.Summary(ctx, analytics.SummaryQuery{UserID: u, Currency: money.RUB, From: from, To: to, AccountIDs: []domain.AccountID{activeID, archID}})
+	if err != nil {
+		t.Fatalf("explicit Summary failed: %v", err)
+	}
+	if resExplicit.AccountsIncluded != 2 || resExplicit.TotalBalance.String() != "6000.0000" {
+		t.Fatalf("expected both accounts (6000.0000), got count=%d balance=%s", resExplicit.AccountsIncluded, resExplicit.TotalBalance.String())
+	}
+}

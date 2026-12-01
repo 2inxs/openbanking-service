@@ -15,7 +15,7 @@ import (
 )
 
 var (
-	ErrInvalidInput    = domain.ErrInvalidModel
+	ErrInvalidInput    = errors.New("analytics: invalid input")
 	ErrInvalidCurrency = currency.ErrInvalidCurrency
 	ErrRateNotFound    = currency.ErrRateNotFound
 )
@@ -101,7 +101,7 @@ type cachedPair struct {
 
 func (s *Service) Summary(ctx context.Context, q SummaryQuery) (SummaryResult, error) {
 	if s == nil || s.accounts == nil || s.txRepo == nil || s.converter == nil {
-		return SummaryResult{}, ErrInvalidInput
+		return SummaryResult{}, errors.New("analytics: service is not initialized")
 	}
 	if err := validateStrictID(string(q.UserID)); err != nil {
 		return SummaryResult{}, err
@@ -142,7 +142,7 @@ func (s *Service) Summary(ctx context.Context, q SummaryQuery) (SummaryResult, e
 			continue
 		}
 		if err := acc.Validate(); err != nil {
-			return SummaryResult{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+			return SummaryResult{}, fmt.Errorf("%w: %v", domain.ErrInvalidModel, err)
 		}
 		byID[acc.ID] = acc
 	}
@@ -160,7 +160,7 @@ func (s *Service) Summary(ctx context.Context, q SummaryQuery) (SummaryResult, e
 	} else {
 		selected = make([]domain.Account, 0, len(byID))
 		for _, acc := range allAccounts {
-			if acc.UserID == q.UserID {
+			if acc.UserID == q.UserID && !acc.IsArchived {
 				selected = append(selected, acc)
 			}
 		}
@@ -256,7 +256,7 @@ func (s *Service) Summary(ctx context.Context, q SummaryQuery) (SummaryResult, e
 
 			for _, rec := range page.Items {
 				if err := rec.Transaction.ValidateForAccount(acc); err != nil {
-					return SummaryResult{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+					return SummaryResult{}, fmt.Errorf("%w: %v", domain.ErrInvalidModel, err)
 				}
 				if rec.Transaction.Status != domain.TransactionBooked {
 					continue
