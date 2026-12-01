@@ -14,7 +14,7 @@ import (
 
 var (
 	ErrAccountNotFound = domain.ErrAccountNotFound
-	ErrInvalidInput    = domain.ErrInvalidModel
+	ErrInvalidInput    = errors.New("transaction: invalid input")
 )
 
 const (
@@ -141,10 +141,10 @@ func normalizeLimit(limit int) (int, error) {
 
 func mapRecord(rec Record, acc domain.Account) (TransactionItem, error) {
 	if err := rec.Transaction.ValidateForAccount(acc); err != nil {
-		return TransactionItem{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		return TransactionItem{}, fmt.Errorf("%w: %v", domain.ErrInvalidModel, err)
 	}
 	if rec.OccurredAt.IsZero() {
-		return TransactionItem{}, fmt.Errorf("%w: record occurred_at must not be zero", ErrInvalidInput)
+		return TransactionItem{}, fmt.Errorf("%w: record occurred_at must not be zero", domain.ErrInvalidModel)
 	}
 
 	item := TransactionItem{
@@ -186,7 +186,7 @@ func mapRecord(rec Record, acc domain.Account) (TransactionItem, error) {
 // Стабильная сортировка: OccurredAt DESC, ID DESC — записи с одинаковым временем не теряются при пагинации.
 func (s *Service) ListAccountTransactions(ctx context.Context, q ListQuery) (ListResult, error) {
 	if s == nil || s.accounts == nil || s.repo == nil {
-		return ListResult{}, ErrInvalidInput
+		return ListResult{}, errors.New("transaction: service is not initialized")
 	}
 	if err := validateStrictID(string(q.UserID)); err != nil {
 		return ListResult{}, err

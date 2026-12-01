@@ -14,7 +14,7 @@ import (
 
 var (
 	ErrAccountNotFound = domain.ErrAccountNotFound
-	ErrInvalidInput    = domain.ErrInvalidModel
+	ErrInvalidInput    = errors.New("account: invalid input")
 )
 
 const maxStrictIDLen = 128
@@ -101,7 +101,7 @@ func validateAndMapAccount(a domain.Account) (AccountSummary, error) {
 // ListAccounts возвращает все счета указанного пользователя с валютой и последним известным остатком.
 func (s *Service) ListAccounts(ctx context.Context, userID domain.UserID) ([]AccountSummary, error) {
 	if s == nil || s.repo == nil {
-		return nil, ErrInvalidInput
+		return nil, errors.New("account: service is not initialized")
 	}
 	if err := validateStrictID(string(userID)); err != nil {
 		return nil, err
@@ -137,7 +137,7 @@ func (s *Service) ListAccounts(ctx context.Context, userID domain.UserID) ([]Acc
 // если счёт не существует или принадлежит другому пользователю.
 func (s *Service) GetAccount(ctx context.Context, userID domain.UserID, accountID domain.AccountID) (AccountSummary, error) {
 	if s == nil || s.repo == nil {
-		return AccountSummary{}, ErrInvalidInput
+		return AccountSummary{}, errors.New("account: service is not initialized")
 	}
 	if err := validateStrictID(string(userID)); err != nil {
 		return AccountSummary{}, err
