@@ -90,7 +90,6 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("transaction handler: %w", err)
 	}
-	transactionHandler := httpdelivery.NewTransactionHandler(transactionSvc, currentUser, cursorSecret)
 	analyticsHandler := httpdelivery.NewAnalyticsHandler(analyticsSvc, currentUser)
 	connectionHandler := httpdelivery.NewBankConnectionHandler(bankSvc, currentUser)
 	rateHandler := httpdelivery.NewRateHandler(currencySvc)
