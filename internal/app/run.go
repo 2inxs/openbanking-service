@@ -2,10 +2,10 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -24,36 +24,13 @@ import (
 	"github.com/2inxs/openbanking-service/pkg/logger"
 )
 
-func isValidUUID(s string) bool {
-	if len(s) != 36 {
-		return false
-	}
-	for i, r := range s {
-		switch i {
-		case 8, 13, 18, 23:
-			if r != '-' {
-				return false
-			}
-		default:
-			if !strings.ContainsRune("0123456789abcdefABCDEF", r) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 // Run assembles dependencies. HTTP starts only after PostgreSQL is reachable.
 func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if ctx.Err() != nil {
 		return nil
 	}
 
-	rawDemoUser := strings.TrimSpace(string(cfg.DemoUserID))
-	if !isValidUUID(rawDemoUser) {
-		return fmt.Errorf("invalid DEMO_USER_ID: expected UUID format")
-	}
-	demoUser := domain.UserID(rawDemoUser)
+	demoUser := domain.UserID(strings.TrimSpace(cfg.DemoUserID))
 
 	pool, err := postgres.Open(ctx, cfg.Database)
 	if err != nil {
@@ -98,10 +75,19 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	healthHandler := httpdelivery.NewHealthHandler(pool)
 	accountHandler := httpdelivery.NewAccountHandler(accountSvc, currentUser)
 	var cursorSecret []byte
-	if rawSecret := strings.TrimSpace(os.Getenv("CURSOR_SIGNING_SECRET")); rawSecret != "" {
-		cursorSecret = []byte(rawSecret)
+	if string(cfg.CursorSigningSecret) != "" {
+		cursorSecret = []byte(string(cfg.CursorSigningSecret))
+	} else {
+		cursorSecret = make([]byte, 32)
+		if _, err := rand.Read(cursorSecret); err != nil {
+			return fmt.Errorf("generate cursor signing secret: %w", err)
+		}
+		log.Warn("CURSOR_SIGNING_SECRET is not set; using ephemeral in-memory key (set CURSOR_SIGNING_SECRET >= 32 bytes for multi-instance or persistent pagination)")
 	}
-	transactionHandler := httpdelivery.NewTransactionHandler(transactionSvc, currentUser, cursorSecret)
+	transactionHandler, err := httpdelivery.NewTransactionHandler(transactionSvc, currentUser, cursorSecret)
+	if err != nil {
+		return fmt.Errorf("transaction handler: %w", err)
+	}
 	connectionHandler := httpdelivery.NewBankConnectionHandler(bankSvc, currentUser)
 	rateHandler := httpdelivery.NewRateHandler(currencySvc)
 

@@ -216,7 +216,11 @@ func TestHealthAccountsAndTransactionsHTTP(t *testing.T) {
 	mux := http.NewServeMux()
 	httpdelivery.NewHealthHandler(stubDBPinger{}).RegisterRoutes(mux)
 	httpdelivery.NewAccountHandler(account.NewService(accRepo), currentUser).RegisterRoutes(mux)
-	httpdelivery.NewTransactionHandler(transaction.NewService(accRepo, txRepo), currentUser).RegisterRoutes(mux)
+	txH1, err := httpdelivery.NewTransactionHandler(transaction.NewService(accRepo, txRepo), currentUser, []byte("unit-test-cursor-secret-32-bytes!"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	txH1.RegisterRoutes(mux)
 
 	t.Run("GET /api/v1/health returns 200 ok and 503 when db down", func(t *testing.T) {
 		rec := httptest.NewRecorder()
@@ -424,7 +428,11 @@ func TestTransactionsStatusBeforeLimitAndSignedCursor(t *testing.T) {
 
 	svc := transaction.NewService(accRepo, txRepo)
 	mux := http.NewServeMux()
-	httpdelivery.NewTransactionHandler(svc, func(*http.Request) domain.UserID { return testUserID }, []byte("test-cursor-secret-32-bytes-long!")).RegisterRoutes(mux)
+	txH2, err := httpdelivery.NewTransactionHandler(svc, func(*http.Request) domain.UserID { return testUserID }, []byte("test-cursor-secret-32-bytes-long!"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	txH2.RegisterRoutes(mux)
 
 	recBooked := httptest.NewRecorder()
 	mux.ServeHTTP(recBooked, httptest.NewRequest(http.MethodGet, "/api/v1/transactions?account_id="+string(activeAccID)+"&status=booked&limit=2", nil))
@@ -482,5 +490,98 @@ func TestTransactionsStatusBeforeLimitAndSignedCursor(t *testing.T) {
 	}
 	if len(respP2.Items) != 1 || respP2.Items[0].ID != "11111111-1111-4111-8111-111111111102" || respP2.HasMore {
 		t.Fatalf("unexpected page 2: %+v", respP2)
+	}
+}
+
+func TestTransactionsSignedCursorSharedAcrossHandlers(t *testing.T) {
+	t1 := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	t2 := time.Date(2026, 11, 20, 11, 0, 0, 0, time.UTC)
+
+	accRepo := &stubAccRepo{
+		items: map[domain.AccountID]domain.Account{
+			activeAccID: {
+				ID:       activeAccID,
+				UserID:   testUserID,
+				BankID:   "bank-1",
+				BankCode: "mockbank",
+				Number:   "40817810000000000001",
+				Name:     "Основной",
+				Type:     domain.AccountCurrent,
+				Status:   domain.AccountActive,
+				Currency: money.RUB,
+			},
+		},
+	}
+	txRepo := &stubTxRepo{
+		records: []transaction.Record{
+			{
+				OccurredAt: t1,
+				Transaction: domain.Transaction{
+					ID:        "11111111-1111-4111-8111-111111111111",
+					AccountID: activeAccID,
+					Source:    domain.SourceOpenBanking,
+					Status:    domain.TransactionBooked,
+					Value:     money.Money{Amount: mustParseAmt(t, "-100.00"), Currency: money.RUB},
+					BookedAt:  &t1,
+				},
+			},
+			{
+				OccurredAt: t2,
+				Transaction: domain.Transaction{
+					ID:        "11111111-1111-4111-8111-111111111112",
+					AccountID: activeAccID,
+					Source:    domain.SourceOpenBanking,
+					Status:    domain.TransactionBooked,
+					Value:     money.Money{Amount: mustParseAmt(t, "-200.00"), Currency: money.RUB},
+					BookedAt:  &t2,
+				},
+			},
+		},
+	}
+
+	svc := transaction.NewService(accRepo, txRepo)
+	sharedKey := []byte("shared-cursor-signing-key-32bytes!")
+	otherKey := []byte("different-cursor-signing-key-32b!")
+
+	hInstanceA, err := httpdelivery.NewTransactionHandler(svc, func(*http.Request) domain.UserID { return testUserID }, sharedKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hInstanceB, err := httpdelivery.NewTransactionHandler(svc, func(*http.Request) domain.UserID { return testUserID }, sharedKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hForeignKey, err := httpdelivery.NewTransactionHandler(svc, func(*http.Request) domain.UserID { return testUserID }, otherKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	muxA := http.NewServeMux()
+	hInstanceA.RegisterRoutes(muxA)
+	muxB := http.NewServeMux()
+	hInstanceB.RegisterRoutes(muxB)
+	muxForeign := http.NewServeMux()
+	hForeignKey.RegisterRoutes(muxForeign)
+
+	rec1 := httptest.NewRecorder()
+	muxA.ServeHTTP(rec1, httptest.NewRequest(http.MethodGet, "/api/v1/transactions?account_id="+string(activeAccID)+"&limit=1", nil))
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("instance A page 1: got %d, want 200", rec1.Code)
+	}
+	var p1 httpdelivery.TransactionsListResponse
+	if err := json.Unmarshal(rec1.Body.Bytes(), &p1); err != nil || p1.NextCursor == nil {
+		t.Fatalf("expected next_cursor from instance A, err=%v p1=%+v", err, p1)
+	}
+
+	rec2 := httptest.NewRecorder()
+	muxB.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/api/v1/transactions?account_id="+string(activeAccID)+"&limit=1&cursor="+*p1.NextCursor, nil))
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("instance B page 2 with shared key: got %d, want 200, body=%s", rec2.Code, rec2.Body.String())
+	}
+
+	recBad := httptest.NewRecorder()
+	muxForeign.ServeHTTP(recBad, httptest.NewRequest(http.MethodGet, "/api/v1/transactions?account_id="+string(activeAccID)+"&limit=1&cursor="+*p1.NextCursor, nil))
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("foreign key instance: got %d, want 400", recBad.Code)
 	}
 }

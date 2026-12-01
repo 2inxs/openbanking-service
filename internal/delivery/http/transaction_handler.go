@@ -2,9 +2,9 @@ package httpdelivery
 
 import (
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +13,8 @@ import (
 	"github.com/2inxs/openbanking-service/internal/domain"
 	"github.com/2inxs/openbanking-service/internal/usecase/transaction"
 )
+
+const minCursorSecretLen = 16
 
 var txSourceNames = map[domain.TransactionSourceID]string{
 	domain.SourceOpenBanking: "open_banking",
@@ -64,19 +66,16 @@ type TransactionHandler struct {
 	cursorSecret []byte
 }
 
-func NewTransactionHandler(uc *transaction.Service, currentUser func(*http.Request) domain.UserID, signingSecret ...[]byte) *TransactionHandler {
-	var secret []byte
-	if len(signingSecret) > 0 && len(signingSecret[0]) > 0 {
-		secret = append([]byte(nil), signingSecret[0]...)
-	} else {
-		secret = make([]byte, 32)
-		_, _ = rand.Read(secret)
+func NewTransactionHandler(uc *transaction.Service, currentUser func(*http.Request) domain.UserID, signingSecret []byte) (*TransactionHandler, error) {
+	if len(signingSecret) < minCursorSecretLen {
+		return nil, fmt.Errorf("cursor signing secret must be at least %d bytes", minCursorSecretLen)
 	}
+	secretCopy := append([]byte(nil), signingSecret...)
 	return &TransactionHandler{
 		uc:           uc,
 		currentUser:  currentUser,
-		cursorSecret: secret,
-	}
+		cursorSecret: secretCopy,
+	}, nil
 }
 
 func (h *TransactionHandler) RegisterRoutes(mux *http.ServeMux) {
@@ -201,18 +200,10 @@ func (h *TransactionHandler) ListTransactions(w http.ResponseWriter, r *http.Req
 
 func (h *TransactionHandler) computeCursorMAC(payload string, bind cursorBinding) []byte {
 	mac := hmac.New(sha256.New, h.cursorSecret)
-	mac.Write([]byte("cursor:v1|"))
-	mac.Write([]byte(bind.userID))
-	mac.Write([]byte("|"))
-	mac.Write([]byte(bind.accountID))
-	mac.Write([]byte("|"))
-	mac.Write([]byte(bind.status))
-	mac.Write([]byte("|"))
-	mac.Write([]byte(bind.from))
-	mac.Write([]byte("|"))
-	mac.Write([]byte(bind.to))
-	mac.Write([]byte("|"))
-	mac.Write([]byte(payload))
+	for _, part := range []string{"cursor:v1", bind.userID, bind.accountID, bind.status, bind.from, bind.to, payload} {
+		mac.Write([]byte(part))
+		mac.Write([]byte{0})
+	}
 	return mac.Sum(nil)
 }
 

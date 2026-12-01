@@ -37,6 +37,7 @@ type Config struct {
 	Rates                 RatesConfig
 	MockBank              BankConfig
 	DemoUserID            string
+	CursorSigningSecret   Secret
 	HTTPAddr              string
 	HTTPReadHeaderTimeout time.Duration
 	HTTPReadTimeout       time.Duration
@@ -96,6 +97,13 @@ func Load() (Config, error) {
 	if value := strings.TrimSpace(os.Getenv("DEMO_USER_ID")); value != "" {
 		cfg.DemoUserID = value
 	}
+	if !isValidUUID(cfg.DemoUserID) {
+		return Config{}, fmt.Errorf("DEMO_USER_ID must be a valid UUID")
+	}
+	cfg.CursorSigningSecret = Secret(strings.TrimSpace(os.Getenv("CURSOR_SIGNING_SECRET")))
+	if string(cfg.CursorSigningSecret) != "" && len(cfg.CursorSigningSecret) < 32 {
+		return Config{}, fmt.Errorf("CURSOR_SIGNING_SECRET must be at least 32 bytes")
+	}
 	if value := os.Getenv("HTTP_ADDR"); value != "" {
 		cfg.HTTPAddr = value
 	}
@@ -151,4 +159,24 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("DB_STATEMENT_TIMEOUT must not exceed 2147483647ms")
 	}
 	return cfg, nil
+}
+
+func isValidUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+				return false
+			}
+		}
+	}
+	return true
 }
