@@ -47,3 +47,13 @@ func (h *BankSyncHandler) Sync(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, toSyncReport(res))
 }
+
+func toSyncReport(r banksync.SyncResult) SyncReportResponse {
+	return SyncReportResponse{
+		ConnectionID:         string(r.ConnectionID),
+		AccountsSynced:       r.AccountsSynced,
+		TransactionsImported: r.TransactionsImported,
+		TransactionsSkipped:  r.TransactionsSkipped,
+		SyncedAt:             r.SyncedAt.UTC(),
+	}
+}

@@ -232,6 +232,14 @@ paths:
                 $ref: "#/components/schemas/SyncReport"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: Синхронизация уже выполняется или подключение недоступно для синхронизации
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
         "502":
           $ref: "#/components/responses/UpstreamError"
 
