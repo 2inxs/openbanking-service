@@ -18,6 +18,7 @@ import (
 	"github.com/2inxs/openbanking-service/internal/infrastructure/openbanking"
 	"github.com/2inxs/openbanking-service/internal/infrastructure/postgres"
 	"github.com/2inxs/openbanking-service/internal/usecase/account"
+	"github.com/2inxs/openbanking-service/internal/usecase/analytics"
 	"github.com/2inxs/openbanking-service/internal/usecase/banksync"
 	"github.com/2inxs/openbanking-service/internal/usecase/currency"
 	"github.com/2inxs/openbanking-service/internal/usecase/transaction"
@@ -66,6 +67,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 
 	accountSvc := account.NewService(accountRepo)
 	transactionSvc := transaction.NewService(accountRepo, transactionRepo)
+	analyticsSvc := analytics.NewService(accountRepo, transactionRepo, currencySvc)
 
 	currentUser := func(r *http.Request) domain.UserID {
 		_ = logger.SetRequestUserID(r.Context(), string(demoUser))
@@ -88,6 +90,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("transaction handler: %w", err)
 	}
+	analyticsHandler := httpdelivery.NewAnalyticsHandler(analyticsSvc, currentUser)
 	connectionHandler := httpdelivery.NewBankConnectionHandler(bankSvc, currentUser)
 	rateHandler := httpdelivery.NewRateHandler(currencySvc)
 
@@ -95,6 +98,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		healthHandler.RegisterRoutes,
 		accountHandler.RegisterRoutes,
 		transactionHandler.RegisterRoutes,
+		analyticsHandler.RegisterRoutes,
 		connectionHandler.RegisterRoutes,
 		rateHandler.RegisterRoutes,
 	)
