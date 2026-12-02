@@ -15,7 +15,7 @@ export function money(
   const [, minus, integer, fraction = ""] = match;
   const zero = !/[1-9]/.test(integer + fraction);
   const sign = zero ? "" : minus ? "−" : signed ? "+" : "";
-  return `${sign}${integer.replace(/\B(?=(\d{3})+(?!\d))/g, "\u00a0")},${fraction.padEnd(2, "0")}\u00a0${symbols[currency] || currency}`;
+  return `${sign}${integer.replace(/\B(?=(\d{3})+(?!\d))/g, "\u00a0")},${fraction.replace(/0+$/, "").padEnd(2, "0")}\u00a0${symbols[currency] || currency}`;
 }
 export const date = (value: string | null | undefined, time = false) =>
   value
@@ -29,6 +29,13 @@ export const date = (value: string | null | undefined, time = false) =>
     : "Ещё не обновлялся";
 export const day = (value: Date) =>
   new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Moscow" }).format(value);
+export const shortDate = (value: string) =>
+  new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow",
+    day: "2-digit",
+    month: "2-digit",
+    year: "2-digit",
+  }).format(new Date(value));
 export function initialPeriod() {
   const today = day(new Date());
   return { start: `${today.slice(0, 7)}-01`, end: today };

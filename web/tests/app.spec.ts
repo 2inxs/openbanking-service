@@ -48,6 +48,20 @@ test("обзор, точные суммы, адаптивность и дета�
   expect(errors).toEqual([]);
 });
 
+test("компактный обзор оставляет историю операций в первом экране на ноутбуке", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "Зарплата", exact: true }),
+  ).toBeVisible();
+  const heading = await page
+    .getByRole("heading", { name: "Последние операции", exact: true })
+    .boundingBox();
+  expect(heading!.y + heading!.height).toBeLessThan(614);
+});
+
 test("курсорная пагинация и сброс при смене счёта или статуса", async ({
   page,
 }) => {

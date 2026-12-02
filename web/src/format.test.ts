@@ -12,6 +12,8 @@ describe("Финансовые значения и периоды", () => {
     expect(money("-120.5", "USD", true)).toBe("−120,50\u00a0$");
     expect(money("90.12345")).toBe("90,12345\u00a0₽");
     expect(money("-0.00", "RUB", true)).toBe("0,00\u00a0₽");
+    expect(money("120.5000")).toBe("120,50\u00a0₽");
+    expect(money("120.5001")).toBe("120,5001\u00a0₽");
   });
   it("передаёт конец выбранного дня как исключающую границу по Москве", () => {
     expect(periodBounds("2026-11-30", "2026-12-01")).toEqual({

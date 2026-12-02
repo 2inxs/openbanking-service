@@ -36,14 +36,14 @@ const navigation = [
     id: "overview",
     name: "Обзор",
     icon: LayoutDashboard,
-    title: "Обзор финансов",
+    title: "Обзор",
     description: "Счета и движения денег в одном месте",
   },
   {
     id: "accounts",
     name: "Счета",
     icon: Wallet,
-    title: "Ваши счета",
+    title: "Счета",
     description: "Реквизиты и последние доступные остатки",
   },
   {
@@ -192,16 +192,7 @@ export default function App() {
         >
           <X />
         </button>
-        <div className="workspace">
-          <span className="workspace-icon">
-            <Building2 aria-hidden="true" />
-          </span>
-          <div>
-            <strong>Личные финансы</strong>
-            <span>Демо-пространство</span>
-          </div>
-        </div>
-        <div className="nav-caption">Рабочее пространство</div>
+
         <nav>
           {navigation.map((n) => (
             <a
@@ -219,20 +210,8 @@ export default function App() {
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <div className="sidebar-note">
-            <span className="note-line" />
-            <p>
-              Все счета.
-              <br />
-              <strong>Одна картина.</strong>
-            </p>
-            <span>Open Banking · Выписки · Курсы ЦБ</span>
-          </div>
-          <div className="demo-note">
-            <span className="demo-dot" />
-            Демонстрационный режим
-          </div>
-          <small>Пользователь задан на стороне сервиса</small>
+          <span className="demo-dot" />
+          Демо
         </div>
       </aside>
       {menu && (
@@ -253,7 +232,7 @@ export default function App() {
             >
               <Menu />
             </button>
-            <span>Рабочее пространство</span>
+            <span>OpenBanking</span>
             <ChevronRight aria-hidden="true" />
             <strong>{title.name}</strong>
           </div>
@@ -270,7 +249,9 @@ export default function App() {
           <header className="page-heading">
             <div>
               <h1>{title.title}</h1>
-              <p>{title.description}</p>
+              {["imports", "rates"].includes(page) && (
+                <p>{title.description}</p>
+              )}
             </div>
             <div className="heading-actions">
               <button
@@ -375,14 +356,15 @@ export default function App() {
           {periodError && ["overview", "transactions"].includes(page) && (
             <Notice warning>{periodError}</Notice>
           )}
-          {["overview", "transactions"].includes(page) && (
-            <p className="data-footnote">
-              Период: {date(period.start)} — {date(period.end)}, включительно
-              {(draftPeriod.start !== period.start ||
-                draftPeriod.end !== period.end) &&
-                " · изменения периода ещё не применены"}
-            </p>
-          )}
+          {["overview", "transactions"].includes(page) &&
+            (draftPeriod.start !== period.start ||
+              draftPeriod.end !== period.end) && (
+              <p className="data-footnote">
+                Период: {date(period.start)} — {date(period.end)} · изменения
+                периода ещё не применены
+              </p>
+            )}
+
           {!loaded && !accountResource.error ? (
             <Loading text="Получаем ваши счета" />
           ) : !loaded && accountResource.error && page !== "rates" ? (
@@ -495,11 +477,7 @@ export default function App() {
                     />
                   </section>
                   <aside className="import-guide">
-                    <span className="guide-number">01 — 03</span>
-                    <h2>
-                      Из файла
-                      <br />в историю операций
-                    </h2>
+                    <h2>Формат выписки</h2>
                     <ol>
                       <li>
                         <strong>Выберите счёт</strong>
@@ -548,10 +526,6 @@ export default function App() {
               {page === "rates" && <Rates revision={revision} />}
             </>
           )}
-          <footer className="page-footer">
-            <span>OpenBanking Service</span>
-            <span>Данные вашего сервиса · время по Москве</span>
-          </footer>
         </main>
       </div>
       {modal && (
