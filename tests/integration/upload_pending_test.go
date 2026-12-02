@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -149,6 +150,55 @@ func TestStatementHTTPUpload(t *testing.T) {
 	}
 }
 
+func TestPendingBatchRotationAndOwnership(t *testing.T) {
+	ctx := context.Background()
+	pool, owner, other, account := isolatedStatementImportPool(t)
+	repo := postgres.NewTransactionRepository(pool)
+	date := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	amount, err := money.Parse("-1.00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 12; i++ {
+		external := fmt.Sprintf("old-%02d", i)
+		key, _, err := domain.ComputeTransactionDeduplicationKey(domain.DeduplicationInput{AccountID: account, Source: domain.SourceOpenBanking, ExternalID: external, Amount: amount, Currency: money.RUB, ValueAt: &date})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = repo.Create(ctx, owner, transaction.Record{Transaction: domain.Transaction{ID: domain.TransactionID(newID(t)), AccountID: account, Source: domain.SourceOpenBanking, Status: domain.TransactionPending,
+			ExternalTransactionID: external, Value: money.Money{Amount: amount, Currency: money.RUB}, ValueAt: &date}, OccurredAt: date, DeduplicationKey: key})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var connection domain.BankConnectionID
+	if err := pool.QueryRow(ctx, "SELECT bank_connection_id::text FROM accounts WHERE id=$1", string(account)).Scan(&connection); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for version := int64(0); version < 3; version++ {
+		batch, err := repo.PendingBatch(ctx, owner, connection, date.Add(24*time.Hour), version, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !batch.Deferred || len(batch.Items) > 5 {
+			t.Fatalf("batch=%+v", batch)
+		}
+		for _, item := range batch.Items {
+			if seen[item.ExternalTransactionID] {
+				t.Fatal("same page repeated")
+			}
+			seen[item.ExternalTransactionID] = true
+		}
+	}
+	if len(seen) != 12 {
+		t.Fatalf("pending starved: %d", len(seen))
+	}
+	if batch, err := repo.PendingBatch(ctx, other, connection, date.Add(24*time.Hour), 0, 5); err != nil || len(batch.Items) != 0 {
+		t.Fatalf("ownership: %+v %v", batch, err)
+	}
+}
+
 func TestBankTransactionUpdatePreservesIdentityAndOwnership(t *testing.T) {
 	ctx := context.Background()
 	pool, owner, other, account := isolatedStatementImportPool(t)
@@ -181,12 +231,12 @@ func TestBankTransactionUpdatePreservesIdentityAndOwnership(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT bank_connection_id::text FROM accounts WHERE id=$1", string(account)).Scan(&connection); err != nil {
 		t.Fatal(err)
 	}
-	earliest, err := repo.EarliestPending(ctx, owner, connection)
-	if err != nil || earliest == nil || !earliest.Equal(oldDate) {
-		t.Fatalf("earliest=%v err=%v", earliest, err)
+	batch, err := repo.PendingBatch(ctx, owner, connection, oldDate.Add(24*time.Hour), 0, 5)
+	if err != nil || len(batch.Items) != 1 || !batch.Items[0].Since.Equal(oldDate) {
+		t.Fatalf("batch=%+v err=%v", batch, err)
 	}
-	if date, err := repo.EarliestPending(ctx, other, connection); err != nil || date != nil {
-		t.Fatalf("foreign pending leaked: %v %v", date, err)
+	if batch, err := repo.PendingBatch(ctx, other, connection, oldDate.Add(24*time.Hour), 0, 5); err != nil || len(batch.Items) != 0 {
+		t.Fatalf("foreign pending leaked: %v %v", batch, err)
 	}
 	incoming := before
 	booked := oldDate.Add(30 * 24 * time.Hour)
@@ -260,7 +310,7 @@ func TestBankTransactionUpdatePreservesIdentityAndOwnership(t *testing.T) {
 	if _, err := repo.UpdateFromBank(ctx, owner, incoming); !errors.Is(err, transaction.ErrNotFound) {
 		t.Fatalf("terminal status downgraded: %v", err)
 	}
-	if date, err := repo.EarliestPending(ctx, owner, connection); err != nil || date != nil {
-		t.Fatalf("booked still pending: %v %v", date, err)
+	if batch, err := repo.PendingBatch(ctx, owner, connection, oldDate.Add(24*time.Hour), 0, 5); err != nil || len(batch.Items) != 0 {
+		t.Fatalf("booked still pending: %v %v", batch, err)
 	}
 }

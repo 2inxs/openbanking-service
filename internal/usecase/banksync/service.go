@@ -19,7 +19,20 @@ type Service struct {
 }
 
 type PendingReader interface {
-	EarliestPending(context.Context, domain.UserID, domain.BankConnectionID) (*time.Time, error)
+	PendingBatch(context.Context, domain.UserID, domain.BankConnectionID, time.Time, int64, int) (PendingBatch, error)
+}
+
+type PendingTransaction struct {
+	AccountID             domain.AccountID
+	ExternalAccountID     string
+	ExternalTransactionID string
+	Since                 time.Time
+}
+
+type PendingBatch struct {
+	Items    []PendingTransaction
+	Deferred bool
+	Cycle    int64
 }
 
 func (s *Service) WithPendingReader(reader PendingReader) *Service {

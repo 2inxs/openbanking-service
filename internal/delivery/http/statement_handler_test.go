@@ -112,7 +112,11 @@ func TestStatementUploadRejectsInvalidRequests(t *testing.T) {
 		r.Header.Set("Content-Type", contentType)
 		w := httptest.NewRecorder()
 		httpdelivery.NewStatementHandler(&uploadImporter{}, nil).Import(w, r)
-		if w.Code != 400 {
+		want := 400
+		if contentType == "application/json" {
+			want = 415
+		}
+		if w.Code != want {
 			t.Fatalf("invalid multipart status=%d", w.Code)
 		}
 	}

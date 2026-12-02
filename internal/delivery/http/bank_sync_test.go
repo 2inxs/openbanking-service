@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -81,8 +82,8 @@ func (s *syncTxStub) UpdateFromBank(context.Context, domain.UserID, transaction.
 	panic("not used")
 }
 
-func (s *syncTxStub) EarliestPending(context.Context, domain.UserID, domain.BankConnectionID) (*time.Time, error) {
-	return nil, nil
+func (s *syncTxStub) PendingBatch(context.Context, domain.UserID, domain.BankConnectionID, time.Time, int64, int) (banksync.PendingBatch, error) {
+	return banksync.PendingBatch{}, nil
 }
 
 func (s *syncTxStub) Create(_ context.Context, _ domain.UserID, r transaction.Record) (transaction.Record, error) {
@@ -174,7 +175,7 @@ func TestSyncConnectionHTTP(t *testing.T) {
 	}
 	want := httpdelivery.SyncReportResponse{ConnectionID: ownConnID, AccountsSynced: 1,
 		TransactionsImported: 1, TransactionsSkipped: 0, SyncedAt: syncNow}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("report = %+v, want %+v", got, want)
 	}
 }

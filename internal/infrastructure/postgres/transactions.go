@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/2inxs/openbanking-service/internal/domain"
 	"github.com/2inxs/openbanking-service/internal/domain/money"
+	"github.com/2inxs/openbanking-service/internal/usecase/banksync"
 	tr "github.com/2inxs/openbanking-service/internal/usecase/transaction"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -155,19 +156,45 @@ func (r *TransactionRepository) UpdateFromBank(ctx context.Context, user domain.
 	return rec, err
 }
 
-func (r *TransactionRepository) EarliestPending(ctx context.Context, user domain.UserID, connection domain.BankConnectionID) (*time.Time, error) {
+func (r *TransactionRepository) PendingBatch(ctx context.Context, user domain.UserID, connection domain.BankConnectionID, before time.Time, version int64, limit int) (banksync.PendingBatch, error) {
 	if err := validIDs(string(user), string(connection)); err != nil {
-		return nil, err
+		return banksync.PendingBatch{}, err
 	}
-	var earliest *time.Time
-	err := r.db.QueryRow(ctx, `SELECT min(LEAST(t.occurred_at,t.booked_at,t.value_at))
- FROM transactions t JOIN accounts a ON a.id=t.account_id
- WHERE a.user_id=$1 AND a.bank_connection_id=$2 AND t.status='pending'`, string(user), string(connection)).Scan(&earliest)
+	if before.IsZero() || version < 0 || limit < 1 || limit > 100 {
+		return banksync.PendingBatch{}, domain.ErrInvalidModel
+	}
+	const eligible = ` FROM transactions t JOIN accounts a ON a.id=t.account_id
+ WHERE a.user_id=$1 AND a.bank_connection_id=$2 AND t.status='pending'
+ AND t.external_transaction_id IS NOT NULL AND a.external_account_id IS NOT NULL
+ AND LEAST(t.occurred_at,t.booked_at,t.value_at) < $3`
+	var total int64
+	if err := r.db.QueryRow(ctx, `SELECT count(*)`+eligible, string(user), string(connection), before).Scan(&total); err != nil {
+		return banksync.PendingBatch{}, transactionError(err)
+	}
+	if total == 0 {
+		return banksync.PendingBatch{}, nil
+	}
+	pages := (total-1)/int64(limit) + 1
+	batch := banksync.PendingBatch{Deferred: total > int64(limit), Cycle: version / pages}
+	rows, err := r.db.Query(ctx, `SELECT a.id::text,a.external_account_id,t.external_transaction_id,LEAST(t.occurred_at,t.booked_at,t.value_at)`+
+		eligible+` ORDER BY t.id LIMIT $4 OFFSET $5`, string(user), string(connection), before, limit, (version%pages)*int64(limit))
 	if err != nil {
-		return nil, transactionError(err)
+		return banksync.PendingBatch{}, transactionError(err)
 	}
-	return earliest, nil
+	defer rows.Close()
+	for rows.Next() {
+		var item banksync.PendingTransaction
+		if err := rows.Scan(&item.AccountID, &item.ExternalAccountID, &item.ExternalTransactionID, &item.Since); err != nil {
+			return banksync.PendingBatch{}, transactionError(err)
+		}
+		batch.Items = append(batch.Items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return banksync.PendingBatch{}, transactionError(err)
+	}
+	return batch, nil
 }
+
 func (r *TransactionRepository) GetByDeduplicationKey(ctx context.Context, u domain.UserID, a domain.AccountID, key string) (tr.Record, error) {
 	return r.find(ctx, u, a, key, false)
 }

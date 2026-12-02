@@ -296,6 +296,12 @@ paths:
                               type: string
         "404":
           $ref: "#/components/responses/NotFound"
+        "415":
+          description: Метод принимает только multipart/form-data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "413":
           description: Превышен размер файла (10 МиБ) или multipart-запроса (11 МиБ)
           content:
@@ -483,7 +489,7 @@ components:
 
     SyncReport:
       type: object
-      required: [connection_id, accounts_synced, transactions_imported, transactions_skipped, synced_at]
+      required: [connection_id, accounts_synced, transactions_imported, transactions_updated, transactions_skipped, transactions_conflicted, pending_recheck_incomplete, synced_at]
       properties:
         connection_id:
           type: string
@@ -493,6 +499,35 @@ components:
           type: integer
         transactions_skipped:
           type: integer
+          description: Неизменившиеся или проигнорированные операции; обновления и конфликты считаются отдельно.
+        transactions_updated:
+          type: integer
+          minimum: 0
+        transactions_conflicted:
+          type: integer
+          minimum: 0
+          description: Конфликты конечных статусов. Сохранённые данные этих операций не изменены; остальные операции синхронизированы.
+        status_conflicts:
+          type: array
+          maxItems: 100
+          description: До 100 конфликтов; полное число — transactions_conflicted.
+          items:
+            type: object
+            required: [account_id, transaction_id, stored_status, bank_status]
+            properties:
+              account_id:
+                type: string
+              transaction_id:
+                type: string
+              stored_status:
+                type: string
+                enum: [pending, booked, rejected]
+              bank_status:
+                type: string
+                enum: [pending, booked, rejected]
+        pending_recheck_incomplete:
+          type: boolean
+          description: Сверка старых pending отложена частично, проверен не весь исторический диапазон или повторный запрос не удался. Загрузка свежих операций выполнена; это не подтверждает отклонение pending банком.
         synced_at:
           type: string
           format: date-time

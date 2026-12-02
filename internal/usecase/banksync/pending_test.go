@@ -31,11 +31,19 @@ func TestSyncUpdatesPendingAndPreservesFeedIdentity(t *testing.T) {
 			tx.Status, tx.RawStatus, tx.BookedAt = terminal, "Final", &bookedDate
 			tx.Value = rub(t, "-350.00")
 			client.transactions["ext-1"] = []BankTransaction{tx}
-			if _, err := svc.SyncConnection(context.Background(), testUser, "conn-1"); err != nil {
-				t.Fatal(err)
+			updated := 0
+			for attempt := 0; attempt < 8 && updated == 0; attempt++ {
+				result, err := svc.SyncConnection(context.Background(), testUser, "conn-1")
+				if err != nil {
+					t.Fatal(err)
+				}
+				updated += result.TransactionsUpdated
+				if client.to.Sub(client.from) > pendingWindowSize {
+					t.Fatal("unbounded pending window")
+				}
 			}
-			if !client.from.Equal(oldDate) {
-				t.Fatalf("pending dropped outside window: from=%v", client.from)
+			if updated != 1 {
+				t.Fatal("pending was not reconciled within a sweep")
 			}
 			for _, r := range store.transactions {
 				if r.Transaction.ID != beforeID || r.Transaction.Status != terminal || !r.OccurredAt.Equal(oldDate) || r.Transaction.Value.Amount.String() != "-350.0000" {
@@ -85,12 +93,17 @@ func TestSyncReconcilesOldPendingAndBackfillsNewAccount(t *testing.T) {
 	newAccountTx := bankTx(t, "new-account-old-tx", "-100.00")
 	newAccountTx.BookedAt = &oldDate
 	client.transactions["ext-2"] = []BankTransaction{newAccountTx}
-	result, err := svc.SyncConnection(context.Background(), testUser, "conn-1")
-	if err != nil {
-		t.Fatal(err)
+	imported, updated := 0, 0
+	for attempt := 0; attempt < 8 && updated == 0; attempt++ {
+		result, err := svc.SyncConnection(context.Background(), testUser, "conn-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		imported += result.TransactionsImported
+		updated += result.TransactionsUpdated
 	}
-	if result.TransactionsImported != 1 || result.TransactionsSkipped != 1 || len(store.transactions) != 2 || len(store.accounts) != 2 {
-		t.Fatalf("result=%+v accounts=%d transactions=%d", result, len(store.accounts), len(store.transactions))
+	if imported != 1 || updated != 1 || len(store.transactions) != 2 || len(store.accounts) != 2 {
+		t.Fatalf("imported=%d updated=%d", imported, updated)
 	}
 	for _, record := range store.transactions {
 		if record.Transaction.ExternalTransactionID == "pending-old" &&

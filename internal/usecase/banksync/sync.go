@@ -24,6 +24,7 @@ type fetchedAccount struct {
 	account      BankAccount
 	balance      domain.BalanceSnapshot
 	transactions []BankTransaction
+	rechecks     []BankTransaction
 }
 
 // prepareSync проверяет, что подключение можно синхронизировать, и выбирает клиента банка
@@ -178,11 +179,22 @@ func occurredAt(tx BankTransaction) time.Time {
 }
 
 type SyncResult struct {
-	ConnectionID         domain.BankConnectionID
-	AccountsSynced       int
-	TransactionsImported int
-	TransactionsSkipped  int
-	SyncedAt             time.Time
+	ConnectionID             domain.BankConnectionID
+	AccountsSynced           int
+	TransactionsImported     int
+	TransactionsSkipped      int
+	TransactionsUpdated      int
+	TransactionsConflicted   int
+	StatusConflicts          []StatusConflict
+	PendingRecheckIncomplete bool
+	SyncedAt                 time.Time
+}
+
+type StatusConflict struct {
+	AccountID     domain.AccountID
+	TransactionID domain.TransactionID
+	StoredStatus  domain.TransactionStatusID
+	BankStatus    domain.TransactionStatusID
 }
 
 func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id domain.BankConnectionID) (SyncResult, error) {
@@ -199,13 +211,6 @@ func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id dom
 	if s.pending == nil {
 		return SyncResult{}, errors.New("banksync: pending reader is not configured")
 	}
-	oldest, err := s.pending.EarliestPending(ctx, user, conn.ID)
-	if err != nil {
-		return SyncResult{}, err
-	}
-	if oldest != nil && oldest.Before(from) {
-		from = oldest.UTC()
-	}
 	known, err := s.knownAccounts(ctx, user, conn.BankID)
 	if err != nil {
 		return SyncResult{}, err
@@ -215,6 +220,11 @@ func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id dom
 		s.markSyncFailed(ctx, user, conn, err)
 		return SyncResult{}, err
 	}
+	batch, err := s.pending.PendingBatch(ctx, user, conn.ID, from, conn.Version, pendingBatchSize)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	incomplete := s.reconcilePending(ctx, client, fetched, batch, from)
 	accounts := make([]domain.Account, 0, len(fetched))
 	for _, f := range fetched {
 		accountID, err := s.ids.NewID()
@@ -223,9 +233,11 @@ func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id dom
 		}
 		accounts = append(accounts, toAccount(conn, f, domain.AccountID(accountID)))
 	}
-	var imported, skipped int
+	var imported, skipped, updated, conflicted int
+	var conflicts []StatusConflict
 	err = s.runner.Within(ctx, func(repos Repositories) error {
-		imported, skipped = 0, 0
+		imported, skipped, updated, conflicted = 0, 0, 0, 0
+		conflicts = nil
 		if _, err := repos.Connections.UpdateSyncState(ctx, user, conn.ID, conn.Version,
 			ConnectionSyncState{Status: domain.ConnectionActive, LastSyncedAt: &now}); err != nil {
 			if errors.Is(err, ErrConnectionConflict) {
@@ -255,7 +267,9 @@ func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id dom
 			if err != nil {
 				return err
 			}
-			for _, tx := range fetched[i].transactions {
+			mainCount := len(fetched[i].transactions)
+			candidates := append(fetched[i].transactions, fetched[i].rechecks...)
+			for txIndex, tx := range candidates {
 				key, _, err := TransactionDeduplicationKey(saved.ID, tx)
 				if errors.Is(err, domain.ErrInsufficientDeduplicationData) {
 					skipped++
@@ -272,7 +286,13 @@ func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id dom
 						continue
 					}
 					if !domain.CanUpdateTransactionStatus(previous.Transaction.Status, tx.Status) {
-						return ErrBankInvalidData
+						conflicted++
+						if len(conflicts) < 100 {
+							conflicts = append(conflicts, StatusConflict{saved.ID, previous.Transaction.ID, previous.Transaction.Status, tx.Status})
+						}
+						slog.WarnContext(ctx, "transaction status conflict", "account_id", saved.ID, "transaction_id", previous.Transaction.ID,
+							"stored_status", previous.Transaction.Status, "bank_status", tx.Status)
+						continue
 					}
 					if sameBankFields(previous, tx) {
 						skipped++
@@ -282,11 +302,15 @@ func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id dom
 					if _, err := repos.Transactions.UpdateFromBank(ctx, user, incoming); err != nil {
 						return err
 					}
-					skipped++
+					updated++
 					continue
 				}
 				if !errors.Is(err, transaction.ErrNotFound) {
 					return err
+				}
+				if txIndex >= mainCount {
+					skipped++
+					continue
 				}
 
 				txID, err := s.ids.NewID()
@@ -309,11 +333,15 @@ func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id dom
 		return SyncResult{}, fmt.Errorf("sync connection %s: %w", conn.ID, err)
 	}
 	return SyncResult{
-		ConnectionID:         conn.ID,
-		AccountsSynced:       len(accounts),
-		TransactionsImported: imported,
-		TransactionsSkipped:  skipped,
-		SyncedAt:             now,
+		ConnectionID:             conn.ID,
+		AccountsSynced:           len(accounts),
+		TransactionsImported:     imported,
+		TransactionsSkipped:      skipped,
+		TransactionsUpdated:      updated,
+		TransactionsConflicted:   conflicted,
+		StatusConflicts:          conflicts,
+		PendingRecheckIncomplete: incomplete,
+		SyncedAt:                 now,
 	}, nil
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"testing"
 	"time"
 
@@ -112,13 +113,27 @@ func (r syncTransactions) UpdateFromBank(_ context.Context, _ domain.UserID, inc
 	return incoming, nil
 }
 
-func (s *syncStore) EarliestPending(_ context.Context, _ domain.UserID, _ domain.BankConnectionID) (*time.Time, error) {
-	var result *time.Time
+func (s *syncStore) PendingBatch(_ context.Context, _ domain.UserID, _ domain.BankConnectionID, before time.Time, version int64, limit int) (PendingBatch, error) {
+	var records []transaction.Record
 	for _, record := range s.transactions {
-		if record.Transaction.Status == domain.TransactionPending && (result == nil || record.OccurredAt.Before(*result)) {
-			t := record.OccurredAt
-			result = &t
+		if record.Transaction.Status == domain.TransactionPending && record.OccurredAt.Before(before) {
+			records = append(records, record)
 		}
+	}
+	if len(records) == 0 {
+		return PendingBatch{}, nil
+	}
+	sort.Slice(records, func(i, j int) bool { return records[i].Transaction.ID < records[j].Transaction.ID })
+	pages := (len(records)-1)/limit + 1
+	start := int(version%int64(pages)) * limit
+	end := start + limit
+	if end > len(records) {
+		end = len(records)
+	}
+	result := PendingBatch{Deferred: len(records) > limit, Cycle: version / int64(pages)}
+	for _, record := range records[start:end] {
+		account := s.accounts[record.Transaction.AccountID]
+		result.Items = append(result.Items, PendingTransaction{record.Transaction.AccountID, account.ExternalAccountID, record.Transaction.ExternalTransactionID, record.OccurredAt})
 	}
 	return result, nil
 }

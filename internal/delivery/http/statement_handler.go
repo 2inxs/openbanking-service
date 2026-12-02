@@ -46,8 +46,12 @@ func (h *StatementHandler) RegisterRoutes(mux *http.ServeMux) {
 
 func (h *StatementHandler) Import(w http.ResponseWriter, r *http.Request) {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || mediaType != "multipart/form-data" {
+	if err != nil {
 		writeError(w, 400, "statement.invalid_multipart", "Ожидается multipart/form-data")
+		return
+	}
+	if mediaType != "multipart/form-data" {
+		writeError(w, 415, "statement.unsupported_media_type", "Ожидается multipart/form-data")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, statement.MaxFileSize+(1<<20))
