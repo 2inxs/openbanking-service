@@ -1,0 +1,88 @@
+name: Web
+
+on:
+  push:
+    branches: [main]
+    paths: ['web/**', 'Dockerfile', '.dockerignore', 'docker-compose.yml', '.env.docker.example', 'scripts/start-docker.*', '.github/workflows/web.yml']
+  pull_request:
+    branches: [main]
+    paths: ['web/**', 'Dockerfile', '.dockerignore', 'docker-compose.yml', '.env.docker.example', 'scripts/start-docker.*', '.github/workflows/web.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: Frontend checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+
+  compose:
+    name: Docker stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      COMPOSE_PROJECT_NAME: openbanking_ci
+      POSTGRES_DB: openbanking_stack_test
+      POSTGRES_PASSWORD: 'ci-only:a/b@+?#=password'
+      MOCKBANK_DEMO_TOKEN: ci-stack-demo-token
+      CURSOR_SIGNING_SECRET: ci-stack-cursor-signing-secret-longer-than-32-bytes
+      LIVE_STACK_URL: http://127.0.0.1:5173
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Validate Compose and build the stack
+        run: |
+          docker compose config --quiet
+          docker compose up --build -d --wait --wait-timeout 180
+      - name: Validate Windows launcher syntax
+        shell: pwsh
+        run: |
+          $parseErrors = $null
+          $parseTokens = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile("$PWD/scripts/start-docker.ps1", [ref]$parseTokens, [ref]$parseErrors)
+          if ($parseErrors.Count -gt 0) { throw ($parseErrors | Out-String) }
+      - name: Test real frontend and API
+        working-directory: web
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test tests/live.spec.ts --project=desktop
+      - name: Check API recreation through the frontend proxy
+        run: |
+          docker compose up -d --no-deps --force-recreate api
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:5173/api/v1/health; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Print diagnostics on failure
+        if: failure()
+        run: docker compose logs --tail 100
+      - name: Remove isolated CI containers and volume
+        if: always()
+        run: docker compose down --volumes --remove-orphans

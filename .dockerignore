@@ -1,0 +1,13 @@
+.git
+.env
+.env.*
+**/.env
+**/.env.*
+web
+.github
+docs
+tests
+**/*_test.go
+**/node_modules
+**/dist
+*.exe
