@@ -122,7 +122,10 @@ export default function ImportForm({
           aria-label="Файл выписки"
           accept=".csv,.xlsx"
           disabled={busy}
-          onChange={(e) => choose(e.target.files?.[0])}
+          onChange={(e) => {
+            choose(e.target.files?.[0]);
+            e.target.value = "";
+          }}
         />
         <span className="upload-symbol">
           <FileSpreadsheet aria-hidden="true" />
