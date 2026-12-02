@@ -5,7 +5,10 @@ export default defineConfig({
   fullyParallel: true,
   workers: 2,
   retries: 0,
-  use: { baseURL: "http://127.0.0.1:5173", trace: "retain-on-failure" },
+  use: {
+    baseURL: process.env.LIVE_STACK_URL || "http://127.0.0.1:5173",
+    trace: "retain-on-failure",
+  },
   projects: [
     {
       name: "desktop",
@@ -19,9 +22,11 @@ export default defineConfig({
       use: { ...devices["iPhone 13"], defaultBrowserType: "chromium" },
     },
   ],
-  webServer: {
-    command: "npm run dev",
-    url: "http://127.0.0.1:5173",
-    reuseExistingServer: !process.env.CI,
-  },
+  webServer: process.env.LIVE_STACK_URL
+    ? undefined
+    : {
+        command: "npm run dev",
+        url: "http://127.0.0.1:5173",
+        reuseExistingServer: !process.env.CI,
+      },
 });

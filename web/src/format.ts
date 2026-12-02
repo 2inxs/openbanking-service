@@ -2,7 +2,7 @@ const symbols: Record<string, string> = {
   RUB: "₽",
   USD: "$",
   EUR: "€",
-  CNY: "¥",
+  JPY: "¥",
 };
 export function money(
   value: string | null | undefined,

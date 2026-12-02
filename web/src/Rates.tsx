@@ -22,16 +22,12 @@ function RateCard({
     <section className="panel rate-card">
       <div>
         <span className="currency-sign">
-          {{ USD: "$", EUR: "€", CNY: "¥" }[currency]}
+          {{ USD: "$", EUR: "€", JPY: "¥" }[currency]}
         </span>
         <div>
           <h2>{currency}</h2>
           <span>
-            {
-              { USD: "Доллар США", EUR: "Евро", CNY: "Китайский юань" }[
-                currency
-              ]
-            }
+            {{ USD: "Доллар США", EUR: "Евро", JPY: "Японская иена" }[currency]}
           </span>
         </div>
       </div>
@@ -83,7 +79,7 @@ export default function Rates({ revision }: { revision: number }) {
         <span>Без даты — последний доступный курс</span>
       </form>
       <div className="rates-grid">
-        {["USD", "EUR", "CNY"].map((c) => (
+        {["USD", "EUR", "JPY"].map((c) => (
           <RateCard
             key={c}
             currency={c}

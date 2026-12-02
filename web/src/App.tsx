@@ -364,7 +364,7 @@ export default function App() {
                     value={currency}
                     onChange={(e) => setCurrency(e.target.value)}
                   >
-                    {["RUB", "USD", "EUR", "CNY"].map((c) => (
+                    {["RUB", "USD", "EUR", "JPY"].map((c) => (
                       <option key={c}>{c}</option>
                     ))}
                   </select>
