@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/2inxs/openbanking-service/internal/domain"
@@ -268,7 +269,7 @@ func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id dom
 				return err
 			}
 			mainCount := len(fetched[i].transactions)
-			candidates := append(fetched[i].transactions, fetched[i].rechecks...)
+			candidates := slices.Concat(fetched[i].transactions, fetched[i].rechecks)
 			for txIndex, tx := range candidates {
 				key, _, err := TransactionDeduplicationKey(saved.ID, tx)
 				if errors.Is(err, domain.ErrInsufficientDeduplicationData) {

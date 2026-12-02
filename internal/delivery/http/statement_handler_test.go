@@ -107,14 +107,14 @@ func TestStatementUploadRejectsInvalidRequests(t *testing.T) {
 			}
 		})
 	}
-	for _, contentType := range []string{"application/json", "multipart/form-data; boundary=broken"} {
+	for _, contentType := range []string{"", "application/json", "broken; \"", "multipart/form-data; boundary=broken"} {
 		r := httptest.NewRequest("POST", "/api/v1/statements/import", strings.NewReader("broken"))
 		r.Header.Set("Content-Type", contentType)
 		w := httptest.NewRecorder()
 		httpdelivery.NewStatementHandler(&uploadImporter{}, nil).Import(w, r)
-		want := 400
-		if contentType == "application/json" {
-			want = 415
+		want := 415
+		if contentType == "multipart/form-data; boundary=broken" {
+			want = 400
 		}
 		if w.Code != want {
 			t.Fatalf("invalid multipart status=%d", w.Code)

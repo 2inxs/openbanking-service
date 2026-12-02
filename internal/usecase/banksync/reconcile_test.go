@@ -184,3 +184,41 @@ func TestPendingBatchesRotatePastMissingOldest(t *testing.T) {
 		t.Fatalf("some pending starved: %d", len(seen))
 	}
 }
+
+func TestPendingWindowsAdvanceWithoutLosingWindowsOnBudgetExhaustion(t *testing.T) {
+	for batchSize := 1; batchSize <= pendingBatchSize; batchSize++ {
+		for windows := int64(1); windows <= 64; windows++ {
+			for item := 0; item < batchSize; item++ {
+				visited := map[int64]bool{}
+				for turn := int64(0); turn < windows; turn++ {
+					cycle := int64(item) + turn*int64(batchSize)
+					visited[pendingWindowIndex(cycle, batchSize, windows)] = true
+				}
+				if len(visited) != int(windows) {
+					t.Fatalf("item=%d batch=%d windows=%d visited=%d", item, batchSize, windows, len(visited))
+				}
+			}
+		}
+	}
+	visited := map[int64]bool{}
+	for cycle := int64(0); cycle < 5; cycle++ {
+		visited[pendingWindowIndex(cycle, 5, 5)] = true
+	}
+	if len(visited) != 5 {
+		t.Fatal("full-budget sweeps repeat the same window")
+	}
+}
+
+func TestPendingHistorySizeAloneDoesNotMarkRecheckIncomplete(t *testing.T) {
+	_, _, client := newSyncFixture(t)
+	client.transactions["ext-1"] = nil
+	batch := PendingBatch{Items: []PendingTransaction{{ExternalAccountID: "ext-1", ExternalTransactionID: "missing", Since: syncNow.Add(-700 * 24 * time.Hour)}}}
+	accounts := []fetchedAccount{{account: client.accounts[0]}}
+	if (&Service{}).reconcilePending(context.Background(), client, accounts, batch, syncNow.Add(-transactionsLookback)) {
+		t.Fatal("successful planned window reported as incomplete")
+	}
+	batch.Deferred = true
+	if !(&Service{}).reconcilePending(context.Background(), client, accounts, batch, syncNow.Add(-transactionsLookback)) {
+		t.Fatal("deferred pending was not reported")
+	}
+}

@@ -12,19 +12,35 @@ const (
 	persistenceReserve = 3 * time.Second
 )
 
-func pendingWindow(item PendingTransaction, cutoff time.Time, cycle int64) (time.Time, time.Time, bool) {
+func pendingWindow(item PendingTransaction, cutoff time.Time, cycle int64, batchSize int) (time.Time, time.Time) {
 	origin := item.Since.UTC().Truncate(24 * time.Hour).Add(-24 * time.Hour)
 	span := cutoff.Sub(origin)
 	if span <= 0 {
-		return cutoff, cutoff, false
+		return cutoff, cutoff
 	}
 	windows := int64((span-1)/pendingWindowSize) + 1
-	from := origin.Add(time.Duration(cycle%windows) * pendingWindowSize)
+	from := origin.Add(time.Duration(pendingWindowIndex(cycle, batchSize, windows)) * pendingWindowSize)
 	to := from.Add(pendingWindowSize)
 	if to.After(cutoff) {
 		to = cutoff
 	}
-	return from, to, windows > 1
+	return from, to
+}
+
+func pendingWindowIndex(cycle int64, batchSize int, windows int64) int64 {
+	width := int64(batchSize)
+	stride := width
+	gcd := func(a, b int64) int64 {
+		for b != 0 {
+			a, b = b, a%b
+		}
+		return a
+	}
+	// Each item must visit every window even if only the first HTTP request fits the budget.
+	for gcd(stride, windows) != 1 {
+		stride++
+	}
+	return ((cycle/width)%windows*stride + cycle%width) % windows
 }
 
 func (s *Service) reconcilePending(ctx context.Context, client BankClient, accounts []fetchedAccount, batch PendingBatch, cutoff time.Time) bool {
@@ -70,8 +86,7 @@ func (s *Service) reconcilePending(ctx context.Context, client BankClient, accou
 		if seen[item.ExternalAccountID][item.ExternalTransactionID] {
 			continue
 		}
-		from, to, more := pendingWindow(item, cutoff, batch.Cycle/int64(len(batch.Items)))
-		incomplete = incomplete || more
+		from, to := pendingWindow(item, cutoff, batch.Cycle, len(batch.Items))
 		if recheckCtx.Err() != nil {
 			incomplete = true
 			break
