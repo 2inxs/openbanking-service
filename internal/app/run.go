@@ -60,7 +60,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		postgres.NewConnectionRepository(pool),
 		map[domain.BankCode]banksync.BankClient{"mockbank": mockBankClient},
 		identifier.UUIDGenerator{},
-	)
+	).WithSync(postgres.NewBankSyncUnitOfWork(pool), time.Now)
 
 	accountRepo := postgres.NewAccountRepository(pool)
 	transactionRepo := postgres.NewTransactionRepository(pool)
@@ -92,6 +92,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	analyticsHandler := httpdelivery.NewAnalyticsHandler(analyticsSvc, currentUser)
 	connectionHandler := httpdelivery.NewBankConnectionHandler(bankSvc, currentUser)
+	syncHandler := httpdelivery.NewBankSyncHandler(bankSvc, currentUser)
 	rateHandler := httpdelivery.NewRateHandler(currencySvc)
 
 	application := New(cfg, log,
@@ -101,6 +102,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		analyticsHandler.RegisterRoutes,
 		connectionHandler.RegisterRoutes,
 		rateHandler.RegisterRoutes,
+		syncHandler.RegisterRoutes,
 	)
 	application.AddWorker(refresher.Run)
 	return application.Run(ctx)

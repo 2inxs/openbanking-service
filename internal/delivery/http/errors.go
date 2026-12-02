@@ -35,6 +35,10 @@ func resolveError(err error) apiError {
 		errors.Is(err, banksync.ErrBankUnavailable),
 		errors.Is(err, banksync.ErrBankInvalidData):
 		return apiError{http.StatusBadGateway, "bank.unavailable", "Банк временно недоступен"}
+	case errors.Is(err, banksync.ErrSyncInProgress):
+		return apiError{http.StatusConflict, "connection.sync_in_progress", "Синхронизация уже выполняется, повторите позже"}
+	case errors.Is(err, banksync.ErrConnectionNotSyncable):
+		return apiError{http.StatusConflict, "connection.not_syncable", "Подключение недоступно для синхронизации, подключите банк заново"}
 
 	case errors.Is(err, domain.ErrAccountNotFound):
 		return apiError{http.StatusNotFound, "account.not_found", "Счёт не найден"}
