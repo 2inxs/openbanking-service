@@ -53,7 +53,13 @@ type BankRepository interface {
 type Repositories struct {
 	Accounts     AccountRepository
 	Connections  ConnectionRepository
-	Transactions transaction.Repository
+	Transactions TransactionRepository
+}
+
+type TransactionRepository interface {
+	Create(context.Context, domain.UserID, transaction.Record) (transaction.Record, error)
+	GetByDeduplicationKey(context.Context, domain.UserID, domain.AccountID, string) (transaction.Record, error)
+	transaction.BankUpdater
 }
 
 // TransactionRunner saves prepared bank data atomically; fetch bank responses before Within.

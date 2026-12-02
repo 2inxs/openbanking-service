@@ -262,10 +262,11 @@ paths:
                   type: string
                   enum: [utf-8, windows-1251]
                   default: utf-8
+                  description: Windows-1251 применяется только к CSV. Для XLSX допустимо только utf-8 или отсутствие параметра.
                 file:
                   type: string
                   format: binary
-                  description: Файл CSV или XLSX (до 10 МБ, до 100 000 строк)
+                  description: Один CSV или XLSX до 10 МиБ и 100 000 строк. Весь multipart-запрос ограничен 11 МиБ.
       responses:
         "200":
           description: Итоговый отчёт об импорте
@@ -274,15 +275,36 @@ paths:
               schema:
                 $ref: "#/components/schemas/ImportReport"
         "400":
-          $ref: "#/components/responses/BadRequest"
+          description: Некорректный файл, строки или параметры; операции не сохранены
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ErrorResponse"
+                  - type: object
+                    properties:
+                      row_errors:
+                        type: array
+                        maxItems: 100
+                        items:
+                          type: object
+                          required: [row, message]
+                          properties:
+                            row:
+                              type: integer
+                            message:
+                              type: string
         "404":
           $ref: "#/components/responses/NotFound"
         "413":
-          description: Превышен лимит размера файла (10 МБ)
+          description: Превышен размер файла (10 МиБ) или multipart-запроса (11 МиБ)
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+
+        "500":
+          $ref: "#/components/responses/InternalError"
 
   /rates/{currency}:
     get:
@@ -483,7 +505,7 @@ components:
           type: string
         status:
           type: string
-          enum: [completed, failed]
+          enum: [completed]
         imported_count:
           type: integer
         skipped_count:

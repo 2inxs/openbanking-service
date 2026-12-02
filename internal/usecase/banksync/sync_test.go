@@ -96,6 +96,33 @@ func (syncAccounts) UpdateBalance(context.Context, domain.UserID, domain.Account
 
 type syncTransactions struct{ *syncStore }
 
+func (r syncTransactions) UpdateFromBank(_ context.Context, _ domain.UserID, incoming transaction.Record) (transaction.Record, error) {
+	key := txKey(incoming.Transaction.AccountID, incoming.DeduplicationKey)
+	old, ok := r.transactions[key]
+	if !ok {
+		return transaction.Record{}, transaction.ErrNotFound
+	}
+	if r.failCreateOn == incoming.Transaction.ExternalTransactionID {
+		return transaction.Record{}, errors.New("db is down")
+	}
+	incoming.OccurredAt = old.OccurredAt
+	incoming.Transaction.Source = old.Transaction.Source
+	incoming.Transaction.StatementImportID = old.Transaction.StatementImportID
+	r.transactions[key] = incoming
+	return incoming, nil
+}
+
+func (s *syncStore) EarliestPending(_ context.Context, _ domain.UserID, _ domain.BankConnectionID) (*time.Time, error) {
+	var result *time.Time
+	for _, record := range s.transactions {
+		if record.Transaction.Status == domain.TransactionPending && (result == nil || record.OccurredAt.Before(*result)) {
+			t := record.OccurredAt
+			result = &t
+		}
+	}
+	return result, nil
+}
+
 func txKey(account domain.AccountID, key string) string { return string(account) + "|" + key }
 
 func (r syncTransactions) Create(_ context.Context, _ domain.UserID, rec transaction.Record) (transaction.Record, error) {
@@ -215,7 +242,7 @@ func newSyncFixture(t *testing.T) (*Service, *syncStore, *syncClient) {
 		},
 	}
 	svc := NewService(fakeBanks{}, store, map[domain.BankCode]BankClient{mockbank: client}, &seqIDs{}).
-		WithSync(syncRunner{store}, func() time.Time { return syncNow })
+		WithSync(syncRunner{store}, func() time.Time { return syncNow }).WithPendingReader(store)
 	return svc, store, client
 }
 

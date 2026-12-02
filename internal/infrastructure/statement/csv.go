@@ -6,6 +6,8 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"golang.org/x/text/encoding/charmap"
+	"golang.org/x/text/transform"
 	"io"
 	"unicode/utf8"
 
@@ -21,8 +23,25 @@ const (
 var _ usecasestmt.Parser = (*CSVParser)(nil)
 
 type CSVParser struct {
+	encoding    string
 	maxFileSize int64
 	maxRows     int
+}
+
+func (p *CSVParser) WithEncoding(encoding string) (usecasestmt.Parser, error) {
+	if encoding != "utf-8" && encoding != "windows-1251" {
+		return nil, usecasestmt.ErrUnsupportedEncoding
+	}
+	configured := *p
+	configured.encoding = encoding
+	return &configured, nil
+}
+
+func (p *CSVParser) decodedReader(raw io.Reader) io.Reader {
+	if p.encoding == "windows-1251" {
+		return transform.NewReader(raw, charmap.Windows1251.NewDecoder())
+	}
+	return raw
 }
 
 func NewCSVParser() *CSVParser {
@@ -38,7 +57,7 @@ func (p *CSVParser) Parse(r io.Reader) (usecasestmt.ParsedStatement, error) {
 	}
 
 	limited := &limitedReader{r: r, remaining: p.maxFileSize}
-	br := bufio.NewReader(limited)
+	br := bufio.NewReader(p.decodedReader(limited))
 	if err := stripUTF8BOM(br); err != nil {
 		if errors.Is(err, usecasestmt.ErrFileTooLarge) {
 			return usecasestmt.ParsedStatement{}, err

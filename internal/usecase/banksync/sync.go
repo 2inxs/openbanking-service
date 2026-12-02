@@ -173,6 +173,16 @@ func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id dom
 	if conn.LastSyncedAt != nil {
 		from = conn.LastSyncedAt.Add(-transactionsLookback)
 	}
+	if s.pending == nil {
+		return SyncResult{}, errors.New("banksync: pending reader is not configured")
+	}
+	oldest, err := s.pending.EarliestPending(ctx, user, conn.ID)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	if oldest != nil && oldest.Before(from) {
+		from = oldest.UTC()
+	}
 	fetched, err := fetchAccounts(ctx, client, from, to)
 	if err != nil {
 		s.markSyncFailed(ctx, user, conn.ID, err)
@@ -228,8 +238,23 @@ func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id dom
 					return err
 				}
 
-				_, err = repos.Transactions.GetByDeduplicationKey(ctx, user, saved.ID, key)
+				previous, err := repos.Transactions.GetByDeduplicationKey(ctx, user, saved.ID, key)
 				if err == nil {
+					if tx.Status == domain.TransactionPending && previous.Transaction.Status != domain.TransactionPending {
+						skipped++
+						continue
+					}
+					if !domain.CanUpdateTransactionStatus(previous.Transaction.Status, tx.Status) {
+						return ErrBankInvalidData
+					}
+					if sameBankFields(previous, tx) {
+						skipped++
+						continue
+					}
+					incoming := toTransactionRecord(saved.ID, previous.Transaction.ID, tx, key)
+					if _, err := repos.Transactions.UpdateFromBank(ctx, user, incoming); err != nil {
+						return err
+					}
 					skipped++
 					continue
 				}
@@ -263,6 +288,17 @@ func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id dom
 		TransactionsSkipped:  skipped,
 		SyncedAt:             now,
 	}, nil
+}
+
+func sameBankFields(saved transaction.Record, incoming BankTransaction) bool {
+	old := saved.Transaction
+	sameDate := func(old, incoming *time.Time) bool {
+		return incoming == nil || (old != nil && old.Equal(*incoming))
+	}
+	return old.Status == incoming.Status && saved.RawBankStatus == incoming.RawStatus &&
+		old.Value.Currency == incoming.Value.Currency && old.Value.Amount.Cmp(incoming.Value.Amount) == 0 &&
+		sameDate(old.BookedAt, incoming.BookedAt) && sameDate(old.ValueAt, incoming.ValueAt) &&
+		old.Description == incoming.Description && old.MerchantName == incoming.MerchantName && old.MCC == incoming.MCC
 }
 
 // isKnownExternal сообщает, есть ли уже счёт с этим внешним ID банка

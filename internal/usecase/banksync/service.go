@@ -1,6 +1,7 @@
 package banksync
 
 import (
+	"context"
 	"time"
 
 	"github.com/2inxs/openbanking-service/internal/domain"
@@ -14,6 +15,16 @@ type Service struct {
 	ids         IDGenerator
 	runner      TransactionRunner
 	now         func() time.Time
+	pending     PendingReader
+}
+
+type PendingReader interface {
+	EarliestPending(context.Context, domain.UserID, domain.BankConnectionID) (*time.Time, error)
+}
+
+func (s *Service) WithPendingReader(reader PendingReader) *Service {
+	s.pending = reader
+	return s
 }
 
 // NewService создаёт сервис подключения банка. Для синхронизации вызовите WithSync

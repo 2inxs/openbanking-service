@@ -124,6 +124,50 @@ func (r *TransactionRepository) find(ctx context.Context, user domain.UserID, ac
 func (r *TransactionRepository) GetByExternalID(ctx context.Context, u domain.UserID, a domain.AccountID, id string) (tr.Record, error) {
 	return r.find(ctx, u, a, id, true)
 }
+
+func (r *TransactionRepository) UpdateFromBank(ctx context.Context, user domain.UserID, record tr.Record) (tr.Record, error) {
+	t := record.Transaction
+	if err := t.Validate(); err != nil {
+		return tr.Record{}, err
+	}
+	if err := validIDs(string(user), string(t.ID), string(t.AccountID)); err != nil {
+		return tr.Record{}, err
+	}
+	if t.ExternalTransactionID == "" || !hashPattern.MatchString(record.DeduplicationKey) {
+		return tr.Record{}, domain.ErrInvalidModel
+	}
+	var original, originalCurrency any
+	if t.OriginalValue != nil {
+		original, originalCurrency = t.OriginalValue.Amount.String(), string(t.OriginalValue.Currency)
+	}
+	rec, err := scanTransaction(r.db.QueryRow(ctx, `UPDATE transactions AS t SET
+ status=$6,raw_bank_status=NULLIF($7,''),amount=$8::numeric,currency_code=$9,
+ original_amount=COALESCE($10::numeric,t.original_amount),original_currency_code=COALESCE($11,t.original_currency_code),
+ booked_at=COALESCE($12,t.booked_at),value_at=COALESCE($13,t.value_at),
+ description=NULLIF($14,''),merchant_name=NULLIF($15,''),mcc=NULLIF($16,'')
+ FROM accounts a WHERE a.id=t.account_id AND a.user_id=$1 AND t.account_id=$2 AND t.id=$3
+ AND t.external_transaction_id=$4 AND t.deduplication_key=$5
+ AND (t.status=$6 OR (t.status='pending' AND $6 IN ('booked','rejected')))
+ RETURNING `+transactionColumns,
+		string(user), string(t.AccountID), string(t.ID), t.ExternalTransactionID, record.DeduplicationKey,
+		txStatuses[t.Status], record.RawBankStatus, t.Value.Amount.String(), string(t.Value.Currency),
+		original, originalCurrency, t.BookedAt, t.ValueAt, t.Description, t.MerchantName, t.MCC))
+	return rec, err
+}
+
+func (r *TransactionRepository) EarliestPending(ctx context.Context, user domain.UserID, connection domain.BankConnectionID) (*time.Time, error) {
+	if err := validIDs(string(user), string(connection)); err != nil {
+		return nil, err
+	}
+	var earliest *time.Time
+	err := r.db.QueryRow(ctx, `SELECT min(LEAST(t.occurred_at,t.booked_at,t.value_at))
+ FROM transactions t JOIN accounts a ON a.id=t.account_id
+ WHERE a.user_id=$1 AND a.bank_connection_id=$2 AND t.status='pending'`, string(user), string(connection)).Scan(&earliest)
+	if err != nil {
+		return nil, transactionError(err)
+	}
+	return earliest, nil
+}
 func (r *TransactionRepository) GetByDeduplicationKey(ctx context.Context, u domain.UserID, a domain.AccountID, key string) (tr.Record, error) {
 	return r.find(ctx, u, a, key, false)
 }

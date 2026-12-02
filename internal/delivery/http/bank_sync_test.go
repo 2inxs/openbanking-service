@@ -77,6 +77,14 @@ func (s *syncAccountsStub) UpdateBalance(context.Context, domain.UserID, domain.
 
 type syncTxStub struct{ saved []transaction.Record }
 
+func (s *syncTxStub) UpdateFromBank(context.Context, domain.UserID, transaction.Record) (transaction.Record, error) {
+	panic("not used")
+}
+
+func (s *syncTxStub) EarliestPending(context.Context, domain.UserID, domain.BankConnectionID) (*time.Time, error) {
+	return nil, nil
+}
+
 func (s *syncTxStub) Create(_ context.Context, _ domain.UserID, r transaction.Record) (transaction.Record, error) {
 	s.saved = append(s.saved, r)
 	return r, nil
@@ -142,7 +150,7 @@ func (g *seqIDStub) NewID() (string, error) {
 func newSyncMux(conns *syncConnStub, bank syncBankStub) *http.ServeMux {
 	runner := syncRunnerStub{conns: conns, accounts: &syncAccountsStub{}, txs: &syncTxStub{}}
 	svc := banksync.NewService(banksStub{}, conns, map[domain.BankCode]banksync.BankClient{"mockbank": bank}, &seqIDStub{}).
-		WithSync(runner, func() time.Time { return syncNow })
+		WithSync(runner, func() time.Time { return syncNow }).WithPendingReader(runner.txs)
 	mux := http.NewServeMux()
 	httpdelivery.NewBankSyncHandler(svc, func(*http.Request) domain.UserID { return demoUser }).RegisterRoutes(mux)
 	return mux

@@ -24,6 +24,7 @@ var (
 	ErrAccountNotFound         = errors.New("statement: account not found")
 	ErrAccountNumberMismatch   = errors.New("statement: statement account number does not match target account")
 	ErrAccountCurrencyMismatch = errors.New("statement: statement currency does not match target account")
+	ErrTargetNotWritable       = errors.New("statement: account is closed or archived")
 )
 
 type ctxLoggerKey struct{}
@@ -57,6 +58,7 @@ type ImportCommand struct {
 	AccountID domain.AccountID
 	FileName  string
 	Format    string // "csv" или "xlsx"
+	Encoding  string
 	TraceID   string // опциональный trace_id; request_id также автоматически читается из ctx через pkg/logger
 	Reader    io.Reader
 }
@@ -120,8 +122,9 @@ func sanitizeLogFileName(name string) string {
 		}
 		return r
 	}, clean)
-	if len(clean) > 255 {
-		clean = clean[:255]
+	clean = strings.ToValidUTF8(clean, "")
+	if runes := []rune(clean); len(runes) > 255 {
+		clean = string(runes[:255])
 	}
 	return clean
 }
@@ -186,6 +189,22 @@ func (s *ImportService) Import(ctx context.Context, cmd ImportCommand) (ImportRe
 	if err != nil {
 		log.WarnContext(tracedCtx, "statement import rejected: unsupported format", slog.String("error", err.Error()))
 		recordAudit(domain.AuditStatusFailure, string(cmd.AccountID), map[string]string{"reason": "unsupported_format"})
+		return ImportResult{}, err
+	}
+	encoding := strings.ToLower(strings.TrimSpace(cmd.Encoding))
+	if encoding == "" {
+		encoding = "utf-8"
+	}
+	if format == "csv" {
+		if configurable, ok := parser.(EncodingParser); ok {
+			parser, err = configurable.WithEncoding(encoding)
+		} else if encoding != "utf-8" {
+			err = ErrUnsupportedEncoding
+		}
+	} else if encoding != "utf-8" {
+		err = ErrUnsupportedEncoding
+	}
+	if err != nil {
 		return ImportResult{}, err
 	}
 
