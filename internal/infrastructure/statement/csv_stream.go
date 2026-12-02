@@ -49,7 +49,7 @@ func (p *CSVParser) ParseStream(ctx context.Context, r io.Reader, chunks chan<- 
 	}
 
 	limited := &limitedReader{r: r, remaining: p.maxFileSize}
-	lineGuarded := &maxLineBytesReader{r: limited, maxLine: maxCSVLineBytes}
+	lineGuarded := &maxLineBytesReader{r: p.decodedReader(limited), maxLine: maxCSVLineBytes}
 	br := bufio.NewReaderSize(lineGuarded, streamReadBufferSize)
 	if err := stripUTF8BOM(br); err != nil {
 		if errors.Is(err, usecasestmt.ErrFileTooLarge) {

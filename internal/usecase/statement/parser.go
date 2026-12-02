@@ -18,12 +18,13 @@ const (
 )
 
 var (
-	ErrEmptyStatement   = errors.New("statement: file has no transactions")
-	ErrInvalidHeader    = errors.New("statement: invalid statement header")
-	ErrFileTooLarge     = errors.New("statement: file size exceeds limit")
-	ErrTooManyRows      = errors.New("statement: row limit exceeded")
-	ErrMalformedFile    = errors.New("statement: malformed file structure")
-	ErrValidationFailed = errors.New("statement: one or more rows are invalid")
+	ErrEmptyStatement      = errors.New("statement: file has no transactions")
+	ErrInvalidHeader       = errors.New("statement: invalid statement header")
+	ErrFileTooLarge        = errors.New("statement: file size exceeds limit")
+	ErrTooManyRows         = errors.New("statement: row limit exceeded")
+	ErrMalformedFile       = errors.New("statement: malformed file structure")
+	ErrValidationFailed    = errors.New("statement: one or more rows are invalid")
+	ErrUnsupportedEncoding = errors.New("statement: unsupported encoding")
 )
 
 type RowError struct {
@@ -59,6 +60,10 @@ type ParsedStatement struct {
 
 type Parser interface {
 	Parse(r io.Reader) (ParsedStatement, error)
+}
+
+type EncodingParser interface {
+	WithEncoding(encoding string) (Parser, error)
 }
 
 type StreamParser interface {

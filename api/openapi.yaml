@@ -262,10 +262,11 @@ paths:
                   type: string
                   enum: [utf-8, windows-1251]
                   default: utf-8
+                  description: Windows-1251 применяется только к CSV. Для XLSX допустимо только utf-8 или отсутствие параметра.
                 file:
                   type: string
                   format: binary
-                  description: Файл CSV или XLSX (до 10 МБ, до 100 000 строк)
+                  description: Один CSV или XLSX до 10 МиБ и 100 000 строк. Весь multipart-запрос ограничен 11 МиБ.
       responses:
         "200":
           description: Итоговый отчёт об импорте
@@ -274,15 +275,42 @@ paths:
               schema:
                 $ref: "#/components/schemas/ImportReport"
         "400":
-          $ref: "#/components/responses/BadRequest"
+          description: Некорректный файл, строки или параметры; операции не сохранены
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ErrorResponse"
+                  - type: object
+                    properties:
+                      row_errors:
+                        type: array
+                        maxItems: 100
+                        items:
+                          type: object
+                          required: [row, message]
+                          properties:
+                            row:
+                              type: integer
+                            message:
+                              type: string
         "404":
           $ref: "#/components/responses/NotFound"
-        "413":
-          description: Превышен лимит размера файла (10 МБ)
+        "415":
+          description: Метод принимает только multipart/form-data
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+        "413":
+          description: Превышен размер файла (10 МиБ) или multipart-запроса (11 МиБ)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+        "500":
+          $ref: "#/components/responses/InternalError"
 
   /rates/{currency}:
     get:
@@ -324,12 +352,14 @@ paths:
             type: string
             pattern: "^[A-Z]{3}$"
         - name: from
+          description: Включительная граница периода проведения операций (booked_at).
           in: query
           required: true
           schema:
             type: string
             format: date-time
         - name: to
+          description: Исключительная граница периода проведения операций (booked_at).
           in: query
           required: true
           schema:
@@ -459,7 +489,7 @@ components:
 
     SyncReport:
       type: object
-      required: [connection_id, accounts_synced, transactions_imported, transactions_skipped, synced_at]
+      required: [connection_id, accounts_synced, transactions_imported, transactions_updated, transactions_skipped, transactions_conflicted, pending_recheck_incomplete, synced_at]
       properties:
         connection_id:
           type: string
@@ -469,6 +499,35 @@ components:
           type: integer
         transactions_skipped:
           type: integer
+          description: Неизменившиеся или проигнорированные операции; обновления и конфликты считаются отдельно.
+        transactions_updated:
+          type: integer
+          minimum: 0
+        transactions_conflicted:
+          type: integer
+          minimum: 0
+          description: Конфликты конечных статусов. Сохранённые данные этих операций не изменены; остальные операции синхронизированы.
+        status_conflicts:
+          type: array
+          maxItems: 100
+          description: До 100 конфликтов; полное число — transactions_conflicted.
+          items:
+            type: object
+            required: [account_id, transaction_id, stored_status, bank_status]
+            properties:
+              account_id:
+                type: string
+              transaction_id:
+                type: string
+              stored_status:
+                type: string
+                enum: [pending, booked, rejected]
+              bank_status:
+                type: string
+                enum: [pending, booked, rejected]
+        pending_recheck_incomplete:
+          type: boolean
+          description: Запланированная порция сверки выполнена не полностью из-за ошибки, нехватки бюджета или отложенных записей. Само наличие нескольких окон истории не включает флаг. false не означает полный проход истории или закрытие всех pending.
         synced_at:
           type: string
           format: date-time
@@ -483,7 +542,7 @@ components:
           type: string
         status:
           type: string
-          enum: [completed, failed]
+          enum: [completed]
         imported_count:
           type: integer
         skipped_count:

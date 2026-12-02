@@ -33,7 +33,7 @@ func (s *analyticsAccStub) ListByUser(_ context.Context, userID domain.UserID) (
 
 type analyticsTxStub struct{}
 
-func (s *analyticsTxStub) List(context.Context, domain.UserID, transaction.Filter) (transaction.Page, error) {
+func (s *analyticsTxStub) ListBooked(context.Context, domain.UserID, transaction.Filter) (transaction.Page, error) {
 	return transaction.Page{Items: []transaction.Record{}}, nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/2inxs/openbanking-service/internal/domain"
@@ -24,6 +25,7 @@ type fetchedAccount struct {
 	account      BankAccount
 	balance      domain.BalanceSnapshot
 	transactions []BankTransaction
+	rechecks     []BankTransaction
 }
 
 // prepareSync проверяет, что подключение можно синхронизировать, и выбирает клиента банка
@@ -178,11 +180,22 @@ func occurredAt(tx BankTransaction) time.Time {
 }
 
 type SyncResult struct {
-	ConnectionID         domain.BankConnectionID
-	AccountsSynced       int
-	TransactionsImported int
-	TransactionsSkipped  int
-	SyncedAt             time.Time
+	ConnectionID             domain.BankConnectionID
+	AccountsSynced           int
+	TransactionsImported     int
+	TransactionsSkipped      int
+	TransactionsUpdated      int
+	TransactionsConflicted   int
+	StatusConflicts          []StatusConflict
+	PendingRecheckIncomplete bool
+	SyncedAt                 time.Time
+}
+
+type StatusConflict struct {
+	AccountID     domain.AccountID
+	TransactionID domain.TransactionID
+	StoredStatus  domain.TransactionStatusID
+	BankStatus    domain.TransactionStatusID
 }
 
 func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id domain.BankConnectionID) (SyncResult, error) {
@@ -196,6 +209,9 @@ func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id dom
 	if conn.LastSyncedAt != nil {
 		from = conn.LastSyncedAt.Add(-transactionsLookback)
 	}
+	if s.pending == nil {
+		return SyncResult{}, errors.New("banksync: pending reader is not configured")
+	}
 	known, err := s.knownAccounts(ctx, user, conn.BankID)
 	if err != nil {
 		return SyncResult{}, err
@@ -205,6 +221,11 @@ func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id dom
 		s.markSyncFailed(ctx, user, conn, err)
 		return SyncResult{}, err
 	}
+	batch, err := s.pending.PendingBatch(ctx, user, conn.ID, from, conn.Version, pendingBatchSize)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	incomplete := s.reconcilePending(ctx, client, fetched, batch, from)
 	accounts := make([]domain.Account, 0, len(fetched))
 	for _, f := range fetched {
 		accountID, err := s.ids.NewID()
@@ -213,9 +234,11 @@ func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id dom
 		}
 		accounts = append(accounts, toAccount(conn, f, domain.AccountID(accountID)))
 	}
-	var imported, skipped int
+	var imported, skipped, updated, conflicted int
+	var conflicts []StatusConflict
 	err = s.runner.Within(ctx, func(repos Repositories) error {
-		imported, skipped = 0, 0
+		imported, skipped, updated, conflicted = 0, 0, 0, 0
+		conflicts = nil
 		if _, err := repos.Connections.UpdateSyncState(ctx, user, conn.ID, conn.Version,
 			ConnectionSyncState{Status: domain.ConnectionActive, LastSyncedAt: &now}); err != nil {
 			if errors.Is(err, ErrConnectionConflict) {
@@ -245,7 +268,9 @@ func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id dom
 			if err != nil {
 				return err
 			}
-			for _, tx := range fetched[i].transactions {
+			mainCount := len(fetched[i].transactions)
+			candidates := slices.Concat(fetched[i].transactions, fetched[i].rechecks)
+			for txIndex, tx := range candidates {
 				key, _, err := TransactionDeduplicationKey(saved.ID, tx)
 				if errors.Is(err, domain.ErrInsufficientDeduplicationData) {
 					skipped++
@@ -255,13 +280,38 @@ func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id dom
 					return err
 				}
 
-				_, err = repos.Transactions.GetByDeduplicationKey(ctx, user, saved.ID, key)
+				previous, err := repos.Transactions.GetByDeduplicationKey(ctx, user, saved.ID, key)
 				if err == nil {
-					skipped++
+					if tx.Status == domain.TransactionPending && previous.Transaction.Status != domain.TransactionPending {
+						skipped++
+						continue
+					}
+					if !domain.CanUpdateTransactionStatus(previous.Transaction.Status, tx.Status) {
+						conflicted++
+						if len(conflicts) < 100 {
+							conflicts = append(conflicts, StatusConflict{saved.ID, previous.Transaction.ID, previous.Transaction.Status, tx.Status})
+						}
+						slog.WarnContext(ctx, "transaction status conflict", "account_id", saved.ID, "transaction_id", previous.Transaction.ID,
+							"stored_status", previous.Transaction.Status, "bank_status", tx.Status)
+						continue
+					}
+					if sameBankFields(previous, tx) {
+						skipped++
+						continue
+					}
+					incoming := toTransactionRecord(saved.ID, previous.Transaction.ID, tx, key)
+					if _, err := repos.Transactions.UpdateFromBank(ctx, user, incoming); err != nil {
+						return err
+					}
+					updated++
 					continue
 				}
 				if !errors.Is(err, transaction.ErrNotFound) {
 					return err
+				}
+				if txIndex >= mainCount {
+					skipped++
+					continue
 				}
 
 				txID, err := s.ids.NewID()
@@ -284,12 +334,27 @@ func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id dom
 		return SyncResult{}, fmt.Errorf("sync connection %s: %w", conn.ID, err)
 	}
 	return SyncResult{
-		ConnectionID:         conn.ID,
-		AccountsSynced:       len(accounts),
-		TransactionsImported: imported,
-		TransactionsSkipped:  skipped,
-		SyncedAt:             now,
+		ConnectionID:             conn.ID,
+		AccountsSynced:           len(accounts),
+		TransactionsImported:     imported,
+		TransactionsSkipped:      skipped,
+		TransactionsUpdated:      updated,
+		TransactionsConflicted:   conflicted,
+		StatusConflicts:          conflicts,
+		PendingRecheckIncomplete: incomplete,
+		SyncedAt:                 now,
 	}, nil
+}
+
+func sameBankFields(saved transaction.Record, incoming BankTransaction) bool {
+	old := saved.Transaction
+	sameDate := func(old, incoming *time.Time) bool {
+		return incoming == nil || (old != nil && old.Equal(*incoming))
+	}
+	return old.Status == incoming.Status && saved.RawBankStatus == incoming.RawStatus &&
+		old.Value.Currency == incoming.Value.Currency && old.Value.Amount.Cmp(incoming.Value.Amount) == 0 &&
+		sameDate(old.BookedAt, incoming.BookedAt) && sameDate(old.ValueAt, incoming.ValueAt) &&
+		old.Description == incoming.Description && old.MerchantName == incoming.MerchantName && old.MCC == incoming.MCC
 }
 
 // isKnownExternal сообщает, есть ли уже счёт с этим внешним ID банка

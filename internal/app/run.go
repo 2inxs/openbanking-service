@@ -17,10 +17,12 @@ import (
 	"github.com/2inxs/openbanking-service/internal/infrastructure/identifier"
 	"github.com/2inxs/openbanking-service/internal/infrastructure/openbanking"
 	"github.com/2inxs/openbanking-service/internal/infrastructure/postgres"
+	statementinfra "github.com/2inxs/openbanking-service/internal/infrastructure/statement"
 	"github.com/2inxs/openbanking-service/internal/usecase/account"
 	"github.com/2inxs/openbanking-service/internal/usecase/analytics"
 	"github.com/2inxs/openbanking-service/internal/usecase/banksync"
 	"github.com/2inxs/openbanking-service/internal/usecase/currency"
+	"github.com/2inxs/openbanking-service/internal/usecase/statement"
 	"github.com/2inxs/openbanking-service/internal/usecase/transaction"
 	"github.com/2inxs/openbanking-service/pkg/logger"
 )
@@ -64,8 +66,11 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 
 	accountRepo := postgres.NewAccountRepository(pool)
 	transactionRepo := postgres.NewTransactionRepository(pool)
+	bankSvc.WithPendingReader(transactionRepo)
 
 	accountSvc := account.NewService(accountRepo)
+	statementSvc := statement.NewImportService(statementinfra.NewCSVParser(), statementinfra.NewXLSXParser(),
+		postgres.NewStatementImportRepository(pool)).WithLogger(log)
 	transactionSvc := transaction.NewService(accountRepo, transactionRepo)
 	analyticsSvc := analytics.NewService(accountRepo, transactionRepo, currencySvc)
 
@@ -76,6 +81,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 
 	healthHandler := httpdelivery.NewHealthHandler(pool)
 	accountHandler := httpdelivery.NewAccountHandler(accountSvc, currentUser)
+	statementHandler := httpdelivery.NewStatementHandler(statementSvc, currentUser)
 	var cursorSecret []byte
 	if string(cfg.CursorSigningSecret) != "" {
 		cursorSecret = []byte(string(cfg.CursorSigningSecret))
@@ -98,6 +104,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	application := New(cfg, log,
 		healthHandler.RegisterRoutes,
 		accountHandler.RegisterRoutes,
+		statementHandler.RegisterRoutes,
 		transactionHandler.RegisterRoutes,
 		analyticsHandler.RegisterRoutes,
 		connectionHandler.RegisterRoutes,

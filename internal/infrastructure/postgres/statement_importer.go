@@ -65,7 +65,7 @@ func (r *StatementImportRepository) GetTargetAccount(ctx context.Context, userID
 		return usecasestmt.ImportTargetAccount{}, repositoryError(err, usecasestmt.ErrAccountNotFound, domain.ErrInvalidModel)
 	}
 	if isArchived || status == "closed" {
-		return usecasestmt.ImportTargetAccount{}, fmt.Errorf("%w: target account is closed or archived", domain.ErrInvalidModel)
+		return usecasestmt.ImportTargetAccount{}, usecasestmt.ErrTargetNotWritable
 	}
 	var number string
 	if accNum != nil {
@@ -246,8 +246,8 @@ func (r *StatementImportRepository) ImportStream(
 	if safeFileName == "" {
 		safeFileName = "statement.csv"
 	}
-	if len(safeFileName) > 255 {
-		safeFileName = safeFileName[:255]
+	if runes := []rune(safeFileName); len(runes) > 255 {
+		safeFileName = string(runes[:255])
 	}
 
 	// Атомарно резервируем запись в statement_imports с защитой от гонки параллельных загрузок того же файла.

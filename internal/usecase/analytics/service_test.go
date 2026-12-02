@@ -32,16 +32,19 @@ type stubTxReader struct {
 	records []transaction.Record
 }
 
-func (s *stubTxReader) List(_ context.Context, _ domain.UserID, f transaction.Filter) (transaction.Page, error) {
+func (s *stubTxReader) ListBooked(_ context.Context, _ domain.UserID, f transaction.Filter) (transaction.Page, error) {
 	var filtered []transaction.Record
 	for _, r := range s.records {
 		if r.Transaction.AccountID != f.AccountID {
 			continue
 		}
-		if f.From != nil && r.OccurredAt.Before(*f.From) {
+		if r.Transaction.Status != domain.TransactionBooked || r.Transaction.BookedAt == nil {
 			continue
 		}
-		if f.To != nil && !r.OccurredAt.Before(*f.To) {
+		if f.From != nil && r.Transaction.BookedAt.Before(*f.From) {
+			continue
+		}
+		if f.To != nil && !r.Transaction.BookedAt.Before(*f.To) {
 			continue
 		}
 		filtered = append(filtered, r)

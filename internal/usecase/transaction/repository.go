@@ -41,3 +41,7 @@ type Repository interface {
 	GetByDeduplicationKey(context.Context, domain.UserID, domain.AccountID, string) (Record, error)
 	List(context.Context, domain.UserID, Filter) (Page, error)
 }
+
+type BankUpdater interface {
+	UpdateFromBank(context.Context, domain.UserID, Record) (Record, error)
+}

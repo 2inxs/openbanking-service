@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/2inxs/openbanking-service/internal/domain"
 	"github.com/2inxs/openbanking-service/internal/domain/money"
+	"github.com/2inxs/openbanking-service/internal/usecase/banksync"
 	tr "github.com/2inxs/openbanking-service/internal/usecase/transaction"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -124,10 +125,91 @@ func (r *TransactionRepository) find(ctx context.Context, user domain.UserID, ac
 func (r *TransactionRepository) GetByExternalID(ctx context.Context, u domain.UserID, a domain.AccountID, id string) (tr.Record, error) {
 	return r.find(ctx, u, a, id, true)
 }
+
+func (r *TransactionRepository) UpdateFromBank(ctx context.Context, user domain.UserID, record tr.Record) (tr.Record, error) {
+	t := record.Transaction
+	if err := t.Validate(); err != nil {
+		return tr.Record{}, err
+	}
+	if err := validIDs(string(user), string(t.ID), string(t.AccountID)); err != nil {
+		return tr.Record{}, err
+	}
+	if t.ExternalTransactionID == "" || !hashPattern.MatchString(record.DeduplicationKey) {
+		return tr.Record{}, domain.ErrInvalidModel
+	}
+	var original, originalCurrency any
+	if t.OriginalValue != nil {
+		original, originalCurrency = t.OriginalValue.Amount.String(), string(t.OriginalValue.Currency)
+	}
+	rec, err := scanTransaction(r.db.QueryRow(ctx, `UPDATE transactions AS t SET
+ status=$6,raw_bank_status=NULLIF($7,''),amount=$8::numeric,currency_code=$9,
+ original_amount=COALESCE($10::numeric,t.original_amount),original_currency_code=COALESCE($11,t.original_currency_code),
+ booked_at=COALESCE($12,t.booked_at),value_at=COALESCE($13,t.value_at),
+ description=NULLIF($14,''),merchant_name=NULLIF($15,''),mcc=NULLIF($16,'')
+ FROM accounts a WHERE a.id=t.account_id AND a.user_id=$1 AND t.account_id=$2 AND t.id=$3
+ AND t.external_transaction_id=$4 AND t.deduplication_key=$5
+ AND (t.status=$6 OR (t.status='pending' AND $6 IN ('booked','rejected')))
+ RETURNING `+transactionColumns,
+		string(user), string(t.AccountID), string(t.ID), t.ExternalTransactionID, record.DeduplicationKey,
+		txStatuses[t.Status], record.RawBankStatus, t.Value.Amount.String(), string(t.Value.Currency),
+		original, originalCurrency, t.BookedAt, t.ValueAt, t.Description, t.MerchantName, t.MCC))
+	return rec, err
+}
+
+func (r *TransactionRepository) PendingBatch(ctx context.Context, user domain.UserID, connection domain.BankConnectionID, before time.Time, version int64, limit int) (banksync.PendingBatch, error) {
+	if err := validIDs(string(user), string(connection)); err != nil {
+		return banksync.PendingBatch{}, err
+	}
+	if before.IsZero() || version < 0 || limit < 1 || limit > 100 {
+		return banksync.PendingBatch{}, domain.ErrInvalidModel
+	}
+	const eligible = ` FROM transactions t JOIN accounts a ON a.id=t.account_id
+ WHERE a.user_id=$1 AND a.bank_connection_id=$2 AND t.status='pending'
+ AND t.external_transaction_id IS NOT NULL AND a.external_account_id IS NOT NULL
+ AND LEAST(t.occurred_at,t.booked_at,t.value_at) < $3`
+	var total int64
+	if err := r.db.QueryRow(ctx, `SELECT count(*)`+eligible, string(user), string(connection), before).Scan(&total); err != nil {
+		return banksync.PendingBatch{}, transactionError(err)
+	}
+	if total == 0 {
+		return banksync.PendingBatch{}, nil
+	}
+	pages := (total-1)/int64(limit) + 1
+	batch := banksync.PendingBatch{Deferred: total > int64(limit), Cycle: version / pages}
+	rows, err := r.db.Query(ctx, `SELECT a.id::text,a.external_account_id,t.external_transaction_id,LEAST(t.occurred_at,t.booked_at,t.value_at)`+
+		eligible+` ORDER BY t.id LIMIT $4 OFFSET $5`, string(user), string(connection), before, limit, (version%pages)*int64(limit))
+	if err != nil {
+		return banksync.PendingBatch{}, transactionError(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item banksync.PendingTransaction
+		if err := rows.Scan(&item.AccountID, &item.ExternalAccountID, &item.ExternalTransactionID, &item.Since); err != nil {
+			return banksync.PendingBatch{}, transactionError(err)
+		}
+		batch.Items = append(batch.Items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return banksync.PendingBatch{}, transactionError(err)
+	}
+	return batch, nil
+}
+
 func (r *TransactionRepository) GetByDeduplicationKey(ctx context.Context, u domain.UserID, a domain.AccountID, key string) (tr.Record, error) {
 	return r.find(ctx, u, a, key, false)
 }
 func (r *TransactionRepository) List(ctx context.Context, user domain.UserID, f tr.Filter) (tr.Page, error) {
+	return r.list(ctx, user, f, "t.occurred_at")
+}
+
+// ListBooked applies the period to the booking date; feed cursors still use occurred_at.
+func (r *TransactionRepository) ListBooked(ctx context.Context, user domain.UserID, f tr.Filter) (tr.Page, error) {
+	booked := domain.TransactionBooked
+	f.Status = &booked
+	return r.list(ctx, user, f, "t.booked_at")
+}
+
+func (r *TransactionRepository) list(ctx context.Context, user domain.UserID, f tr.Filter, periodColumn string) (tr.Page, error) {
 	if err := validIDs(string(user), string(f.AccountID)); err != nil {
 		return tr.Page{}, err
 	}
@@ -168,7 +250,7 @@ func (r *TransactionRepository) List(ctx context.Context, user domain.UserID, f 
 		return tr.Page{}, tr.ErrNotFound
 	}
 	rows, err := r.db.Query(ctx, `SELECT `+transactionColumns+` FROM transactions t JOIN accounts a ON a.id=t.account_id
- WHERE a.user_id=$1 AND t.account_id=$2 AND ($3::timestamptz IS NULL OR t.occurred_at >= $3) AND ($4::timestamptz IS NULL OR t.occurred_at < $4)
+ WHERE a.user_id=$1 AND t.account_id=$2 AND ($3::timestamptz IS NULL OR `+periodColumn+` >= $3) AND ($4::timestamptz IS NULL OR `+periodColumn+` < $4)
  AND ($5::timestamptz IS NULL OR (t.occurred_at,t.id)<($5,$6::uuid)) AND ($8::text IS NULL OR t.status = $8) ORDER BY t.occurred_at DESC,t.id DESC LIMIT $7`,
 		string(user), string(f.AccountID), f.From, f.To, afterTime, afterID, f.Limit+1, statusParam)
 	if err != nil {

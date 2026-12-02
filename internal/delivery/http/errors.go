@@ -13,6 +13,7 @@ import (
 	"github.com/2inxs/openbanking-service/internal/domain"
 	"github.com/2inxs/openbanking-service/internal/usecase/banksync"
 	"github.com/2inxs/openbanking-service/internal/usecase/currency"
+	"github.com/2inxs/openbanking-service/internal/usecase/statement"
 )
 
 type apiError struct {
@@ -23,6 +24,16 @@ type apiError struct {
 
 func resolveError(err error) apiError {
 	switch {
+	case errors.Is(err, statement.ErrAccountNotFound):
+		return apiError{http.StatusNotFound, "account.not_found", "Счёт не найден"}
+	case errors.Is(err, statement.ErrFileTooLarge):
+		return apiError{http.StatusRequestEntityTooLarge, "statement.file_too_large", "Размер файла превышает 10 МиБ"}
+	case errors.Is(err, statement.ErrEmptyStatement), errors.Is(err, statement.ErrInvalidHeader),
+		errors.Is(err, statement.ErrTooManyRows), errors.Is(err, statement.ErrMalformedFile),
+		errors.Is(err, statement.ErrUnsupportedEncoding), errors.Is(err, statement.ErrValidationFailed),
+		errors.Is(err, statement.ErrTargetNotWritable), errors.Is(err, statement.ErrAccountNumberMismatch),
+		errors.Is(err, statement.ErrAccountCurrencyMismatch):
+		return apiError{http.StatusBadRequest, "statement.invalid_file", "Выписка некорректна или не соответствует счёту"}
 	case errors.Is(err, currency.ErrInvalidCurrency):
 		return apiError{http.StatusBadRequest, "currency.invalid_code", "Некорректный код валюты"}
 	case errors.Is(err, currency.ErrRateNotFound):

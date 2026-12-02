@@ -12,11 +12,22 @@ import (
 const syncTimeout = 25 * time.Second
 
 type SyncReportResponse struct {
-	ConnectionID         string    `json:"connection_id"`
-	AccountsSynced       int       `json:"accounts_synced"`
-	TransactionsImported int       `json:"transactions_imported"`
-	TransactionsSkipped  int       `json:"transactions_skipped"`
-	SyncedAt             time.Time `json:"synced_at"`
+	ConnectionID             string                   `json:"connection_id"`
+	AccountsSynced           int                      `json:"accounts_synced"`
+	TransactionsImported     int                      `json:"transactions_imported"`
+	TransactionsSkipped      int                      `json:"transactions_skipped"`
+	TransactionsUpdated      int                      `json:"transactions_updated"`
+	TransactionsConflicted   int                      `json:"transactions_conflicted"`
+	StatusConflicts          []StatusConflictResponse `json:"status_conflicts,omitempty"`
+	PendingRecheckIncomplete bool                     `json:"pending_recheck_incomplete"`
+	SyncedAt                 time.Time                `json:"synced_at"`
+}
+
+type StatusConflictResponse struct {
+	AccountID     string `json:"account_id"`
+	TransactionID string `json:"transaction_id"`
+	StoredStatus  string `json:"stored_status"`
+	BankStatus    string `json:"bank_status"`
 }
 
 type BankSyncHandler struct {
@@ -49,11 +60,19 @@ func (h *BankSyncHandler) Sync(w http.ResponseWriter, r *http.Request) {
 }
 
 func toSyncReport(r banksync.SyncResult) SyncReportResponse {
+	var conflicts []StatusConflictResponse
+	for _, conflict := range r.StatusConflicts {
+		conflicts = append(conflicts, StatusConflictResponse{string(conflict.AccountID), string(conflict.TransactionID), txStatusNames[conflict.StoredStatus], txStatusNames[conflict.BankStatus]})
+	}
 	return SyncReportResponse{
-		ConnectionID:         string(r.ConnectionID),
-		AccountsSynced:       r.AccountsSynced,
-		TransactionsImported: r.TransactionsImported,
-		TransactionsSkipped:  r.TransactionsSkipped,
-		SyncedAt:             r.SyncedAt.UTC(),
+		ConnectionID:             string(r.ConnectionID),
+		AccountsSynced:           r.AccountsSynced,
+		TransactionsImported:     r.TransactionsImported,
+		TransactionsSkipped:      r.TransactionsSkipped,
+		TransactionsUpdated:      r.TransactionsUpdated,
+		TransactionsConflicted:   r.TransactionsConflicted,
+		StatusConflicts:          conflicts,
+		PendingRecheckIncomplete: r.PendingRecheckIncomplete,
+		SyncedAt:                 r.SyncedAt.UTC(),
 	}
 }
