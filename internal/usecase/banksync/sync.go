@@ -45,9 +45,28 @@ func (s *Service) prepareSync(ctx context.Context, user domain.UserID, id domain
 	return conn, client, nil
 }
 
+// knownAccounts возвращает внешние ID счетов банка, которые уже сохранены у пользователя
+// Короткая транзакция только на чтение, до запросов к банку
+func (s *Service) knownAccounts(ctx context.Context, user domain.UserID, bank domain.BankID) (map[string]bool, error) {
+	known := make(map[string]bool)
+	err := s.runner.Within(ctx, func(repos Repositories) error {
+		existing, err := repos.Accounts.ListByUser(ctx, user)
+		if err != nil {
+			return err
+		}
+		for _, a := range existing {
+			if a.BankID == bank && a.ExternalAccountID != "" {
+				known[a.ExternalAccountID] = true
+			}
+		}
+		return nil
+	})
+	return known, err
+}
+
 // fetchAccounts получает счета, остатки и операции из банка. Вызывается до открытия транзакции:
 // если не получен хотя бы один ответ, синхронизация не выполняется целиком
-func fetchAccounts(ctx context.Context, client BankClient, from, to time.Time) ([]fetchedAccount, error) {
+func fetchAccounts(ctx context.Context, client BankClient, known map[string]bool, knownFrom, newFrom, to time.Time) ([]fetchedAccount, error) {
 	accounts, err := client.Accounts(ctx)
 	if err != nil {
 		return nil, err
@@ -65,6 +84,10 @@ func fetchAccounts(ctx context.Context, client BankClient, from, to time.Time) (
 		}
 		if balance.Value.Currency != acc.Currency {
 			return nil, fmt.Errorf("%w: balance currency does not match account", ErrBankInvalidData)
+		}
+		from := knownFrom
+		if !known[acc.ExternalID] {
+			from = newFrom
 		}
 		txs, err := client.Transactions(ctx, acc.ExternalID, from, to)
 		if err != nil {
@@ -183,9 +206,13 @@ func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id dom
 	if oldest != nil && oldest.Before(from) {
 		from = oldest.UTC()
 	}
-	fetched, err := fetchAccounts(ctx, client, from, to)
+	known, err := s.knownAccounts(ctx, user, conn.BankID)
 	if err != nil {
-		s.markSyncFailed(ctx, user, conn.ID, err)
+		return SyncResult{}, err
+	}
+	fetched, err := fetchAccounts(ctx, client, known, from, now.Add(-firstSyncWindow), to)
+	if err != nil {
+		s.markSyncFailed(ctx, user, conn, err)
 		return SyncResult{}, err
 	}
 	accounts := make([]domain.Account, 0, len(fetched))
@@ -277,9 +304,9 @@ func (s *Service) SyncConnection(ctx context.Context, user domain.UserID, id dom
 	})
 	if err != nil {
 		if !errors.Is(err, ErrSyncInProgress) {
-			s.markSyncFailed(ctx, user, conn.ID, err)
+			s.markSyncFailed(ctx, user, conn, err)
 		}
-		return SyncResult{}, fmt.Errorf("sync accounts for connection %s: %w", conn.ID, err)
+		return SyncResult{}, fmt.Errorf("sync connection %s: %w", conn.ID, err)
 	}
 	return SyncResult{
 		ConnectionID:         conn.ID,
@@ -339,21 +366,19 @@ func syncErrorCode(err error) string {
 // markSyncFailed помечает подключение как error после неудачной синхронизации
 // Время последней успешной синхронизации сохраняется.
 // Ошибка самой пометки только пишется в лог и не заменяет исходную ошибку
-func (s *Service) markSyncFailed(ctx context.Context, user domain.UserID, id domain.BankConnectionID, reason error) {
+func (s *Service) markSyncFailed(ctx context.Context, user domain.UserID, conn domain.BankConnection, reason error) {
+	if !canTransition(conn.Status, domain.ConnectionError) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	code := syncErrorCode(reason)
 
-	conn, err := s.connections.Get(ctx, user, id)
-	if err != nil {
-		slog.WarnContext(ctx, "mark sync failed: get connection", "connection_id", id, "sync_error", code, "err", err)
-		return
-	}
-	if _, err := s.connections.UpdateSyncState(ctx, user, id, conn.Version, ConnectionSyncState{
+	_, err := s.connections.UpdateSyncState(ctx, user, conn.ID, conn.Version, ConnectionSyncState{
 		Status:        domain.ConnectionError,
-		LastSyncedAt:  nil,
 		LastSyncError: code,
-	}); err != nil {
-		slog.WarnContext(ctx, "mark sync failed: update state", "connection_id", id, "sync_error", code, "err", err)
+	})
+	if err != nil && !errors.Is(err, ErrConnectionConflict) {
+		slog.WarnContext(ctx, "mark sync failed", "connection_id", conn.ID, "sync_error", code, "err", err)
 	}
 }

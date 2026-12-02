@@ -9,28 +9,10 @@ import (
 	"github.com/2inxs/openbanking-service/internal/domain"
 )
 
-type pendingWindowClient struct{ *syncClient }
-
-func (c pendingWindowClient) Transactions(ctx context.Context, account string, from, to time.Time) ([]BankTransaction, error) {
-	all, err := c.syncClient.Transactions(ctx, account, from, to)
-	if err != nil {
-		return nil, err
-	}
-	var result []BankTransaction
-	for _, tx := range all {
-		date := occurredAt(tx)
-		if !date.Before(from) && date.Before(to) {
-			result = append(result, tx)
-		}
-	}
-	return result, nil
-}
-
 func TestSyncUpdatesPendingAndPreservesFeedIdentity(t *testing.T) {
 	for _, terminal := range []domain.TransactionStatusID{domain.TransactionBooked, domain.TransactionRejected} {
 		t.Run(fmt.Sprint(terminal), func(t *testing.T) {
 			svc, store, client := newSyncFixture(t)
-			svc.clients[mockbank] = pendingWindowClient{client}
 			tx := bankTx(t, "pending-tx", "-300.00")
 			oldDate := syncNow.Add(-30 * 24 * time.Hour)
 			tx.Status, tx.RawStatus, tx.BookedAt, tx.ValueAt = domain.TransactionPending, "Pending", nil, &oldDate
@@ -67,8 +49,9 @@ func TestSyncUpdatesPendingAndPreservesFeedIdentity(t *testing.T) {
 				t.Fatal("duplicate created")
 			}
 			tx.Status, tx.RawStatus, tx.BookedAt = domain.TransactionPending, "Pending", nil
+			recentDate := syncNow.Add(-time.Hour)
+			tx.ValueAt = &recentDate
 			client.transactions["ext-1"] = []BankTransaction{tx}
-			svc.clients[mockbank] = client
 			if _, err := svc.SyncConnection(context.Background(), testUser, "conn-1"); err != nil {
 				t.Fatal(err)
 			}
@@ -78,6 +61,42 @@ func TestSyncUpdatesPendingAndPreservesFeedIdentity(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSyncReconcilesOldPendingAndBackfillsNewAccount(t *testing.T) {
+	svc, store, client := newSyncFixture(t)
+	allAccounts := client.accounts
+	client.accounts = allAccounts[:1]
+	oldDate := syncNow.Add(-30 * 24 * time.Hour)
+	pending := bankTx(t, "pending-old", "-300.00")
+	pending.Status, pending.RawStatus, pending.BookedAt, pending.ValueAt = domain.TransactionPending, "Pending", nil, &oldDate
+	client.transactions["ext-1"] = []BankTransaction{pending}
+	if _, err := svc.SyncConnection(context.Background(), testUser, "conn-1"); err != nil {
+		t.Fatal(err)
+	}
+	var localID domain.TransactionID
+	for _, record := range store.transactions {
+		localID = record.Transaction.ID
+	}
+	client.accounts = allAccounts
+	pending.Status, pending.RawStatus, pending.BookedAt = domain.TransactionBooked, "Booked", &oldDate
+	client.transactions["ext-1"] = []BankTransaction{pending}
+	newAccountTx := bankTx(t, "new-account-old-tx", "-100.00")
+	newAccountTx.BookedAt = &oldDate
+	client.transactions["ext-2"] = []BankTransaction{newAccountTx}
+	result, err := svc.SyncConnection(context.Background(), testUser, "conn-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.TransactionsImported != 1 || result.TransactionsSkipped != 1 || len(store.transactions) != 2 || len(store.accounts) != 2 {
+		t.Fatalf("result=%+v accounts=%d transactions=%d", result, len(store.accounts), len(store.transactions))
+	}
+	for _, record := range store.transactions {
+		if record.Transaction.ExternalTransactionID == "pending-old" &&
+			(record.Transaction.ID != localID || record.Transaction.Status != domain.TransactionBooked || !record.OccurredAt.Equal(oldDate)) {
+			t.Fatalf("pending identity/status changed: %+v", record)
+		}
 	}
 }
 
