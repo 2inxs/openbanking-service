@@ -172,6 +172,17 @@ func (r *TransactionRepository) GetByDeduplicationKey(ctx context.Context, u dom
 	return r.find(ctx, u, a, key, false)
 }
 func (r *TransactionRepository) List(ctx context.Context, user domain.UserID, f tr.Filter) (tr.Page, error) {
+	return r.list(ctx, user, f, "t.occurred_at")
+}
+
+// ListBooked applies the period to the booking date; feed cursors still use occurred_at.
+func (r *TransactionRepository) ListBooked(ctx context.Context, user domain.UserID, f tr.Filter) (tr.Page, error) {
+	booked := domain.TransactionBooked
+	f.Status = &booked
+	return r.list(ctx, user, f, "t.booked_at")
+}
+
+func (r *TransactionRepository) list(ctx context.Context, user domain.UserID, f tr.Filter, periodColumn string) (tr.Page, error) {
 	if err := validIDs(string(user), string(f.AccountID)); err != nil {
 		return tr.Page{}, err
 	}
@@ -212,7 +223,7 @@ func (r *TransactionRepository) List(ctx context.Context, user domain.UserID, f 
 		return tr.Page{}, tr.ErrNotFound
 	}
 	rows, err := r.db.Query(ctx, `SELECT `+transactionColumns+` FROM transactions t JOIN accounts a ON a.id=t.account_id
- WHERE a.user_id=$1 AND t.account_id=$2 AND ($3::timestamptz IS NULL OR t.occurred_at >= $3) AND ($4::timestamptz IS NULL OR t.occurred_at < $4)
+ WHERE a.user_id=$1 AND t.account_id=$2 AND ($3::timestamptz IS NULL OR `+periodColumn+` >= $3) AND ($4::timestamptz IS NULL OR `+periodColumn+` < $4)
  AND ($5::timestamptz IS NULL OR (t.occurred_at,t.id)<($5,$6::uuid)) AND ($8::text IS NULL OR t.status = $8) ORDER BY t.occurred_at DESC,t.id DESC LIMIT $7`,
 		string(user), string(f.AccountID), f.From, f.To, afterTime, afterID, f.Limit+1, statusParam)
 	if err != nil {

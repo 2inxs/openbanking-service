@@ -199,7 +199,7 @@ func TestBankTransactionUpdatePreservesIdentityAndOwnership(t *testing.T) {
 	checkExpense := func(want string) {
 		t.Helper()
 		result, err := analyticsService.Summary(ctx, analytics.SummaryQuery{UserID: owner, Currency: money.RUB,
-			From: oldDate.Add(-time.Hour), To: booked.Add(time.Hour), AccountIDs: []domain.AccountID{account}})
+			From: booked.Add(-time.Hour), To: booked.Add(time.Hour), AccountIDs: []domain.AccountID{account}})
 		if err != nil {
 			t.Fatal(err)
 		}

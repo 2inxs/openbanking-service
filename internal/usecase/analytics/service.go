@@ -32,7 +32,8 @@ type AccountReader interface {
 }
 
 type TransactionReader interface {
-	List(ctx context.Context, userID domain.UserID, filter transaction.Filter) (transaction.Page, error)
+	// ListBooked filters From/To by booked_at; cursor ordering remains occurred_at, id.
+	ListBooked(ctx context.Context, userID domain.UserID, filter transaction.Filter) (transaction.Page, error)
 }
 
 type Converter interface {
@@ -243,7 +244,7 @@ func (s *Service) Summary(ctx context.Context, q SummaryQuery) (SummaryResult, e
 
 		var after *transaction.Cursor
 		for {
-			page, err := s.txRepo.List(ctx, q.UserID, transaction.Filter{
+			page, err := s.txRepo.ListBooked(ctx, q.UserID, transaction.Filter{
 				AccountID: acc.ID,
 				From:      &fromUTC,
 				To:        &toUTC,

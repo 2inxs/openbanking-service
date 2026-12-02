@@ -346,12 +346,14 @@ paths:
             type: string
             pattern: "^[A-Z]{3}$"
         - name: from
+          description: Включительная граница периода проведения операций (booked_at).
           in: query
           required: true
           schema:
             type: string
             format: date-time
         - name: to
+          description: Исключительная граница периода проведения операций (booked_at).
           in: query
           required: true
           schema:
