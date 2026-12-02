@@ -3,10 +3,10 @@ name: Web
 on:
   push:
     branches: [main]
-    paths: ['web/**', 'Dockerfile', '.dockerignore', 'docker-compose.yml', 'scripts/start-docker.ps1', '.github/workflows/web.yml']
+    paths: ['web/**', 'Dockerfile', '.dockerignore', 'docker-compose.yml', '.env.docker.example', 'scripts/start-docker.*', '.github/workflows/web.yml']
   pull_request:
     branches: [main]
-    paths: ['web/**', 'Dockerfile', '.dockerignore', 'docker-compose.yml', 'scripts/start-docker.ps1', '.github/workflows/web.yml']
+    paths: ['web/**', 'Dockerfile', '.dockerignore', 'docker-compose.yml', '.env.docker.example', 'scripts/start-docker.*', '.github/workflows/web.yml']
 
 permissions:
   contents: read
