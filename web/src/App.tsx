@@ -28,7 +28,7 @@ import { Empty, Loading, Modal, Notice, Status } from "./components";
 import Dashboard from "./Dashboard";
 import Ledger from "./Ledger";
 import ImportForm from "./ImportForm";
-import Connections, { ConnectForm } from "./Connections";
+import Connections, { ConnectForm, demoBanks } from "./Connections";
 import Rates from "./Rates";
 
 const navigation = [
@@ -88,7 +88,7 @@ export default function App() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [selected, setSelected] = useState("");
-  const [created, setCreated] = useState<string[]>([]);
+  const [created, setCreated] = useState<Connection[]>([]);
   const [archived, setArchived] = useState(false);
   const [currency, setCurrency] = useState("RUB");
   const [period, setPeriod] = useState(initialPeriod);
@@ -102,14 +102,20 @@ export default function App() {
   const title = navigation.find((n) => n.id === page)!;
   const { from, to } = periodBounds(period.start, period.end);
   const refresh = () => setRevision((n) => n + 1);
-  const connectionIDs = [
-    ...new Set([
-      ...accounts
-        .map((a) => a.connection_id)
-        .filter((id): id is string => !!id),
-      ...created,
-    ]),
-  ];
+  const connectionBanks = new Map<string, string>();
+  for (const a of accounts) {
+    if (a.connection_id) connectionBanks.set(a.connection_id, a.bank_code);
+  }
+  for (const c of created) connectionBanks.set(c.id, c.bank_code);
+  const bankRank = (code: string) => {
+    const i = demoBanks.findIndex((b) => b.code === code);
+    return i === -1 ? demoBanks.length : i;
+  };
+  const connectionIDs = [...connectionBanks.keys()].sort(
+      (x, y) =>
+          bankRank(connectionBanks.get(x)!) - bankRank(connectionBanks.get(y)!) ||
+          x.localeCompare(y),
+  );
   useEffect(() => {
     function onHash() {
       setPage(currentPage());
@@ -139,7 +145,7 @@ export default function App() {
     navigate("transactions");
   }
   function connected(c: Connection) {
-    setCreated((old) => [...new Set([...old, c.id])]);
+    setCreated((old) => (old.some((o) => o.id === c.id) ? old : [...old, c]));
     setModal(null);
     navigate("connections");
     refresh();

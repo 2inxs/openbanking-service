@@ -5,58 +5,69 @@ import { bankName, date, statusLabel } from "./format";
 import { Empty, Loading, Notice, PanelHeading, Status } from "./components";
 import { useApi } from "./hooks";
 
-export function ConnectForm({
-  onConnected,
-}: {
-  onConnected: (connection: Connection) => void;
+export const demoBanks = [
+    { code: "mockbank", name: "Mock Bank" },
+    { code: "northbank", name: "Северный банк" },
+];
+
+export function ConnectForm({onConnected,}: {
+    onConnected: (connection: Connection) => void;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  return (
-    <div className="connect-body">
-      <div className="bank-connect">
-        <span className="bank-icon">
-          <Building2 />
-        </span>
-        <div>
-          <h3>Mock Bank</h3>
-          <span>Демонстрационный банк</span>
-        </div>
-      </div>
-      <p>
-        Получите счета и операции из тестового банка. После подключения
-        запустите синхронизацию в разделе «Банки».
-      </p>
-      <p className="help-text">
-        Используется текущий пользователь, настроенный на сервере. Банковский
-        пароль вводить не нужно.
-      </p>
-      {error && <Notice warning>{error}</Notice>}
-      <button
-        className="button primary full"
-        disabled={busy}
-        onClick={async () => {
-          if (busy) return;
-          setBusy(true);
-          setError("");
-          try {
+    const [busy, setBusy] = useState("");
+    const [error, setError] = useState("");
+
+    async function connect(code: string) {
+        if (busy) return;
+        setBusy(code);
+        setError("");
+        try {
             onConnected(
-              await post<Connection>("/bank-connections", {
-                bank_code: "mockbank",
-              }),
+                await post<Connection>("/bank-connections", { bank_code: code }),
             );
-          } catch (e) {
+        } catch (e) {
             setError(errorMessage(e));
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        {busy ? "Подключаем…" : "Подключить Mock Bank"}
-        <ArrowRight />
-      </button>
-    </div>
-  );
+        } finally {
+            setBusy("");
+        }
+    }
+
+    return (
+        <div className="connect-body">
+            <p>
+                Получите счета и операции из демонстрационных банков. После
+                подключения запустите синхронизацию в разделе «Банки».
+            </p>
+            <p className="help-text">
+                Используется текущий пользователь, настроенный на сервере. Банковский
+                пароль вводить не нужно.
+            </p>
+            {error && <Notice warning>{error}</Notice>}
+            <ul className="bank-options">
+                {demoBanks.map((bank) => (
+                    <li key={bank.code} className="bank-option">
+                        <div className="bank-connect">
+              <span className="bank-icon">
+                <Building2 />
+              </span>
+                            <div>
+                                <h3>{bank.name}</h3>
+                                <span>Демонстрационный банк</span>
+                            </div>
+                        </div>
+                        <button
+                            className="button primary"
+                            disabled={!!busy}
+                            onClick={() => connect(bank.code)}
+                            aria-label={`Подключить ${bank.name}`}
+                        >
+                            {busy === bank.code ? "Подключаем…" : "Подключить"}
+                            <ArrowRight />
+                        </button>
+                    </li>
+                ))}
+            </ul>
+        </div>
+    );
 }
 
 function ConnectionCard({
