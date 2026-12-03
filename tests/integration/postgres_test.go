@@ -112,6 +112,7 @@ func TestApplicationClosesPool(t *testing.T) {
 				HTTPReadHeaderTimeout: time.Second, HTTPReadTimeout: time.Second,
 				HTTPWriteTimeout: time.Second, HTTPIdleTimeout: time.Second,
 				MockBank:   config.BankConfig{BaseURL: config.DefaultMockBankURL, Token: "test-token"},
+				NorthBank:  config.BankConfig{BaseURL: config.DefaultNorthBankURL, Token: "test-token"},
 				DemoUserID: config.DefaultDemoUserID}
 			if listenFailure {
 				listener, err := net.Listen("tcp", "127.0.0.1:0")

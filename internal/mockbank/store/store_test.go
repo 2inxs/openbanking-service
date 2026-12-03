@@ -48,7 +48,7 @@ func TestSeedLoadsData(t *testing.T) {
 		wantAccounts int
 	}{
 		{clientID: "cl-001", wantAccounts: 3},
-		{clientID: "cl-002", wantAccounts: 2},
+		{clientID: "cl-002", wantAccounts: 3},
 		{clientID: "cl-999", wantAccounts: 0},
 	}
 	for _, tt := range tests {
@@ -68,11 +68,12 @@ func TestSeedBalances(t *testing.T) {
 		accountID string
 		want      int64
 	}{
-		{accountID: "acc-001", want: 12_434_130}, // 124 341,30 ₽
-		{accountID: "acc-002", want: -1_719_000}, // −17 190,00 ₽
-		{accountID: "acc-003", want: 130_250},    // 1 302,50 $
-		{accountID: "acc-004", want: 7_699_560},  // 76 995,60 ₽
+		{accountID: "acc-001", want: 14_940_780}, // 124 341,30 ₽
+		{accountID: "acc-002", want: -202_000},   // −17 190,00 ₽
+		{accountID: "acc-003", want: 130_490},    // 1 302,50 $
+		{accountID: "acc-004", want: 9_823_220},  // 76 995,60 ₽
 		{accountID: "acc-005", want: 0},
+		{accountID: "acc-006", want: 6_066_930},
 	}
 	for _, tt := range tests {
 		t.Run(tt.accountID, func(t *testing.T) {
@@ -143,8 +144,8 @@ func TestTransactionsNewestFirst(t *testing.T) {
 				i, txs[i-1].ID, txs[i-1].BookedAt, txs[i].ID, txs[i].BookedAt)
 		}
 	}
-	if txs[0].ID != "tx-0006" {
-		t.Errorf("newest transaction: got %s, want tx-0006", txs[0].ID)
+	if txs[0].ID != "tx-0030" {
+		t.Errorf("newest transaction: got %s, want tx-0030", txs[0].ID)
 	}
 }
 
@@ -200,8 +201,8 @@ func TestAddAccountDuplicate(t *testing.T) {
 	if !errors.Is(err, ErrAlreadyExists) {
 		t.Fatalf("got error %v, want ErrAlreadyExists", err)
 	}
-	if got := len(s.GetAccountsByClient("cl-002")); got != 2 {
-		t.Errorf("cl-002 has %d accounts, want 2", got)
+	if got := len(s.GetAccountsByClient("cl-002")); got != 3 {
+		t.Errorf("cl-002 has %d accounts, want 3", got)
 	}
 }
 

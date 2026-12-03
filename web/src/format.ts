@@ -57,8 +57,11 @@ export const statusLabel = (status: string) =>
     closed: "Закрыт",
     completed: "Завершён",
   })[status] || status;
-export const bankName = (code: string) =>
-  code === "mockbank" ? "Mock Bank" : code;
+const bankNames: Record<string, string> = {
+    mockbank: "Mock Bank",
+    northbank: "Северный банк",
+};
+export const bankName = (code: string) => bankNames[code] ?? code;
 export const accountName = (a: { name: string; number: string }) =>
   a.name || `Счёт · ${a.number.slice(-4)}`;
 export function importFileError(file: File | undefined, encoding: string) {

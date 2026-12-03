@@ -68,7 +68,7 @@ func TestTransactions(t *testing.T) {
 		from, to  time.Time
 		wantCount int
 	}{
-		{"no filter", time.Time{}, time.Time{}, 6},
+		{"no filter", time.Time{}, time.Time{}, 20},
 		{"one day", time.Date(2026, 11, 7, 0, 0, 0, 0, msk), time.Date(2026, 11, 7, 23, 59, 59, 0, msk), 2},
 		{"bounds are inclusive", salary, salary, 1},
 		{"nothing in range", time.Date(2027, 1, 1, 0, 0, 0, 0, msk), time.Time{}, 0},

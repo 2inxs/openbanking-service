@@ -57,10 +57,17 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("mock bank client: %w", err)
 	}
+	northBankClient, err := openbanking.NewClient(cfg.NorthBank.BaseURL, string(cfg.NorthBank.Token))
+	if err != nil {
+		return fmt.Errorf("north bank client: %w", err)
+	}
 	bankSvc := banksync.NewService(
 		postgres.NewBankRepository(pool),
 		postgres.NewConnectionRepository(pool),
-		map[domain.BankCode]banksync.BankClient{"mockbank": mockBankClient},
+		map[domain.BankCode]banksync.BankClient{
+			"mockbank":  mockBankClient,
+			"northbank": northBankClient,
+		},
 		identifier.UUIDGenerator{},
 	).WithSync(postgres.NewBankSyncUnitOfWork(pool), time.Now)
 

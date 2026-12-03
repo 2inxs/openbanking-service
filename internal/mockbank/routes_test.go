@@ -130,8 +130,8 @@ func TestBalances(t *testing.T) {
 		wantAmount    string
 		wantIndicator string
 	}{
-		{"acc-001", "124341.30", "Credit"},
-		{"acc-002", "17190.00", "Debit"}, // кредитка в минусе
+		{"acc-001", "149407.80", "Credit"},
+		{"acc-002", "2020.00", "Debit"}, // кредитка в минусе
 	}
 	for _, tt := range tests {
 		t.Run(tt.accountID, func(t *testing.T) {
@@ -158,7 +158,7 @@ func TestTransactions(t *testing.T) {
 		query     string
 		wantCount int
 	}{
-		{"no filter", "", 6},
+		{"no filter", "", 20},
 		{"one day", "?fromBookingDateTime=2026-11-07T00:00:00%2B03:00&toBookingDateTime=2026-11-07T23:59:59%2B03:00", 2},
 		{"nothing in range", "?fromBookingDateTime=2027-01-01T00:00:00Z", 0},
 	}

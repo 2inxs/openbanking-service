@@ -29,6 +29,7 @@ try {
             'COMPOSE_PROJECT_NAME=openbanking_demo'
             "POSTGRES_PASSWORD=$(New-LocalSecret)"
             "MOCKBANK_DEMO_TOKEN=$(New-LocalSecret)"
+            "NORTHBANK_DEMO_TOKEN=$(New-LocalSecret)"
             "CURSOR_SIGNING_SECRET=$(New-LocalSecret)"
         )
         [System.IO.File]::WriteAllLines($envFile, $settings, [System.Text.UTF8Encoding]::new($false))

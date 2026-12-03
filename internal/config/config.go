@@ -18,6 +18,7 @@ func (Secret) GoString() string     { return "[REDACTED]" }                   //
 func (Secret) LogValue() slog.Value { return slog.StringValue("[REDACTED]") } // для slog
 
 const DefaultMockBankURL = "http://127.0.0.1:8081/open-banking/v1/mockbank"
+const DefaultNorthBankURL = "http://127.0.0.1:8082/open-banking/v1/mockbank"
 const DefaultDemoUserID = "00000000-0000-4000-8000-000000000100"
 
 type BankConfig struct {
@@ -36,6 +37,7 @@ type Config struct {
 	Database              DatabaseConfig
 	Rates                 RatesConfig
 	MockBank              BankConfig
+	NorthBank             BankConfig
 	DemoUserID            string
 	CursorSigningSecret   Secret
 	HTTPAddr              string
@@ -70,6 +72,7 @@ func Load() (Config, error) {
 			RequestTimeout:  10 * time.Second,
 		},
 		MockBank:              BankConfig{BaseURL: DefaultMockBankURL},
+		NorthBank:             BankConfig{BaseURL: DefaultNorthBankURL},
 		DemoUserID:            DefaultDemoUserID,
 		HTTPAddr:              "127.0.0.1:8080",
 		HTTPReadHeaderTimeout: 5 * time.Second,
@@ -93,7 +96,12 @@ func Load() (Config, error) {
 	if value := strings.TrimSpace(os.Getenv("MOCKBANK_BASE_URL")); value != "" {
 		cfg.MockBank.BaseURL = value
 	}
+
 	cfg.MockBank.Token = Secret(strings.TrimSpace(os.Getenv("MOCKBANK_DEMO_TOKEN")))
+	if value := strings.TrimSpace(os.Getenv("NORTHBANK_BASE_URL")); value != "" {
+		cfg.NorthBank.BaseURL = value
+	}
+	cfg.NorthBank.Token = Secret(strings.TrimSpace(os.Getenv("NORTHBANK_DEMO_TOKEN")))
 	if value := strings.TrimSpace(os.Getenv("DEMO_USER_ID")); value != "" {
 		cfg.DemoUserID = value
 	}

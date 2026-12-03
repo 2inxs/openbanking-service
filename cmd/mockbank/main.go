@@ -22,6 +22,11 @@ func main() {
 		log.Fatal("MOCKBANK_DEMO_TOKEN is required")
 	}
 
+	clientID := os.Getenv("MOCKBANK_CLIENT_ID")
+	if clientID == "" {
+		log.Fatal("MOCKBANK_CLIENT_ID is required")
+	}
+
 	dataStore := store.NewStore()
 	if err := store.SeedDemoData(dataStore); err != nil {
 		log.Fatal(err)
@@ -30,7 +35,7 @@ func main() {
 
 	auth := mockbank.AuthConfig{
 		DemoToken:    token,
-		DemoClientID: "cl-001",
+		DemoClientID: clientID,
 	}
 
 	serv := &http.Server{

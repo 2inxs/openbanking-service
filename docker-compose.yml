@@ -39,8 +39,30 @@ services:
     environment:
       MOCKBANK_HTTP_ADDR: 0.0.0.0:8081
       MOCKBANK_DEMO_TOKEN: ${MOCKBANK_DEMO_TOKEN:-dev_token_123}
+      MOCKBANK_CLIENT_ID: cl-001
     ports:
       - "127.0.0.1:${MOCKBANK_PORT:-8081}:8081"
+    restart: unless-stopped
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/health > /dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  northbank:
+    build:
+      context: .
+      target: mockbank
+    environment:
+      MOCKBANK_HTTP_ADDR: 0.0.0.0:8081
+      MOCKBANK_DEMO_TOKEN: ${NORTHBANK_DEMO_TOKEN:-dev_north_token_456}
+      MOCKBANK_CLIENT_ID: cl-002
+    ports:
+      - "127.0.0.1:${NORTHBANK_PORT:-8082}:8081"
     restart: unless-stopped
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -62,6 +84,8 @@ services:
       HTTP_ADDR: 0.0.0.0:8080
       MOCKBANK_BASE_URL: http://mockbank:8081/open-banking/v1/mockbank
       MOCKBANK_DEMO_TOKEN: ${MOCKBANK_DEMO_TOKEN:-dev_token_123}
+      NORTHBANK_BASE_URL: http://northbank:8081/open-banking/v1/mockbank
+      NORTHBANK_DEMO_TOKEN: ${NORTHBANK_DEMO_TOKEN:-dev_north_token_456}
       DEMO_USER_ID: ${DEMO_USER_ID:-00000000-0000-4000-8000-000000000100}
       CURSOR_SIGNING_SECRET: ${CURSOR_SIGNING_SECRET:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
@@ -73,6 +97,8 @@ services:
       migrate:
         condition: service_completed_successfully
       mockbank:
+        condition: service_healthy
+      northbank:
         condition: service_healthy
     restart: unless-stopped
     stop_grace_period: 20s
